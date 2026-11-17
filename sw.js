@@ -1,4 +1,4 @@
-const CACHE_NAME = 'stundenzettel-v40';
+const CACHE_NAME = 'stundenzettel-v41';
 const ASSETS = [
   './',
   './index.html',

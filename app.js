@@ -30,6 +30,7 @@ function loadState() {
 function saveState() {
   try { localStorage.setItem(STORE_KEY, JSON.stringify(state)); } catch (e) { /* ignore */ }
   if (typeof scheduleAufmassStundenSync === 'function') scheduleAufmassStundenSync(); // v38
+  try { if (cloud.user) { scheduleCloudBackup(); renderCloudBak(); } } catch (e) { /* beim Start evtl. noch nicht initialisiert */ } // v41
 }
 
 // ---------- Hilfsfunktionen ----------
@@ -1931,26 +1932,9 @@ function entrySignature(e) {
   return [e.date, custKey(e.customer), e.timeMode, e.start || '', e.end || '', e.durationHours || '', e.breakMinutes || 0, (e.desc || '').trim().toLowerCase()].join('|');
 }
 
-// Sicherung einspielen (v27): Es wird NIE etwas gelöscht oder überschrieben. Jeder Eintrag der
-// Sicherung, der in der App fehlt, wird ergänzt — auch in Exporten (Archiv), die es in der App
-// schon gibt. Danach wird geprüft, ob wirklich alle Einträge der Sicherung vorhanden sind.
-function importDataBackup(file) {
-  const reader = new FileReader();
-  reader.onload = () => {
-    let data;
-    try { data = JSON.parse(reader.result); } catch (e) {
-      showToast('Datei konnte nicht gelesen werden — ist es eine gültige Sicherungsdatei?');
-      return;
-    }
-    const incoming = data && data.state ? data.state : data; // akzeptiert auch ein rohes state-Objekt
-    if (!incoming || !Array.isArray(incoming.entries)) {
-      showToast('Das ist keine gültige Stundenzettel-Sicherungsdatei.');
-      return;
-    }
-    const inStats = backupStats(incoming);
-    const when = data.exportedAt ? new Date(data.exportedAt).toLocaleString('de-DE', { dateStyle: 'medium', timeStyle: 'short' }) : 'unbekannt';
-    if (!confirm(`Sicherung vom ${when}\n\nInhalt: ${statsText(inStats)}.\n\nFehlende Einträge und Kunden werden ergänzt. In der App wird nichts gelöscht oder überschrieben. Fortfahren?`)) return;
-
+// v41: Kern des Einspielens, gemeinsam für Datei, Cloud-Sicherung und lokale Sicherungspunkte.
+// Es wird NIE etwas gelöscht oder überschrieben; liefert den Ergebnistext (inkl. Gegenprobe).
+function mergeBackupState(incoming, inStats) {
     if (!state.customerDeleted) state.customerDeleted = {};
     const allLocal = () => [...state.entries, ...state.archive.flatMap(b => b.entries)];
     const ids = new Set(allLocal().map(e => e.id));
@@ -2026,9 +2010,440 @@ function importDataBackup(file) {
     msg += notFound.length
       ? `\n\nACHTUNG: ${notFound.length} Einträge der Sicherung fehlen weiterhin. Bitte die Sicherungsdatei aufheben und melden.`
       : `\n\nGeprüft: Alle ${inStats.total} Einträge der Sicherung sind in der App vorhanden.`;
+    return msg;
+}
+
+// Sicherung einspielen (v27): Es wird NIE etwas gelöscht oder überschrieben. Jeder Eintrag der
+// Sicherung, der in der App fehlt, wird ergänzt — auch in Exporten (Archiv), die es in der App
+// schon gibt. Danach wird geprüft, ob wirklich alle Einträge der Sicherung vorhanden sind.
+function importDataBackup(file) {
+  const reader = new FileReader();
+  reader.onload = () => {
+    let data;
+    try { data = JSON.parse(reader.result); } catch (e) {
+      showToast('Datei konnte nicht gelesen werden — ist es eine gültige Sicherungsdatei?');
+      return;
+    }
+    const incoming = data && data.state ? data.state : data; // akzeptiert auch ein rohes state-Objekt
+    if (!incoming || !Array.isArray(incoming.entries)) {
+      showToast('Das ist keine gültige Stundenzettel-Sicherungsdatei.');
+      return;
+    }
+    const inStats = backupStats(incoming);
+    const when = data.exportedAt ? new Date(data.exportedAt).toLocaleString('de-DE', { dateStyle: 'medium', timeStyle: 'short' }) : 'unbekannt';
+    if (!confirm(`Sicherung vom ${when}\n\nInhalt: ${statsText(inStats)}.\n\nFehlende Einträge und Kunden werden ergänzt. In der App wird nichts gelöscht oder überschrieben. Fortfahren?`)) return;
+    localSnapshot('vor dem Einspielen einer Sicherungsdatei');
+    const msg = mergeBackupState(incoming, inStats);
     alert(msg);
   };
   reader.readAsText(file);
+}
+
+// ---------- v41: Automatische Sicherung (Cloud + lokale Sicherungspunkte) ----------
+// Grundsatz: Das Gerät bleibt die Hauptquelle. Die Cloud bekommt nur eine Kopie und schreibt
+// NIE von selbst etwas in die App zurück. Zurückholen nur auf Knopfdruck, und zwar über
+// mergeBackupState() (fehlende Einträge ergänzen, nichts löschen/überschreiben).
+//
+// Firestore: users/{uid}/sz_sicherung/
+//   aktuell, aktuell_p0..n   neuester Stand (Text in Teilen, je max. 250.000 Zeichen)
+//   tag_JJJJ-MM-TT(_pX)      erster Stand jedes Tages (die letzten 14 Tage)
+//   vor_<ms>(_pX)            alter Stand, bevor er bewusst durch einen kleineren ersetzt wurde
+//   index                    Liste der Tages-/Vorher-Stände
+// Kunden sind nicht enthalten – die liegen ohnehin im gemeinsamen Kundenstamm.
+
+const CLOUDBAK_KEY = 'stundenzettel_cloudbak_v1';
+const CLOUDBAK_COLL = 'sz_sicherung';
+const CLOUDBAK_PART = 250000;
+const CLOUDBAK_DAYS = 14;
+const CLOUDBAK_VOR = 3;
+const APP_VERSION = 41;
+let cloudBak = {
+  checked: false, checking: false, guard: 'ok', // 'ok' | 'held' (Gerät hat deutlich weniger als die Cloud)
+  meta: null, index: null, running: false, dirty: false, timer: null,
+  denied: false, error: '', asked: false
+};
+
+function cloudBakLocal() {
+  try { return JSON.parse(localStorage.getItem(CLOUDBAK_KEY) || '{}') || {}; } catch (e) { return {}; }
+}
+function cloudBakSaveLocal(x) {
+  try { localStorage.setItem(CLOUDBAK_KEY, JSON.stringify(x)); } catch (e) { /* ignore */ }
+}
+
+function hashStr(str) { // cyrb53
+  let h1 = 0xdeadbeef, h2 = 0x41c6ce57;
+  for (let i = 0; i < str.length; i++) {
+    const ch = str.charCodeAt(i);
+    h1 = Math.imul(h1 ^ ch, 2654435761); h2 = Math.imul(h2 ^ ch, 1597334677);
+  }
+  h1 = Math.imul(h1 ^ (h1 >>> 16), 2246822507) ^ Math.imul(h2 ^ (h2 >>> 13), 3266489909);
+  h2 = Math.imul(h2 ^ (h2 >>> 16), 2246822507) ^ Math.imul(h1 ^ (h1 >>> 13), 3266489909);
+  return (4294967296 * (2097151 & h2) + (h1 >>> 0)).toString(36);
+}
+
+function backupPayload() {
+  return { entries: state.entries || [], archive: state.archive || [], employeeName: state.employeeName || '' };
+}
+
+function todayIso() { return isoFromDate(new Date()); }
+
+function fmtWhen(ms) {
+  if (!ms) return 'unbekannt';
+  const d = new Date(ms);
+  const t = d.toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit' });
+  if (isoFromDate(d) === todayIso()) return `heute ${t}`;
+  const y = new Date(); y.setDate(y.getDate() - 1);
+  if (isoFromDate(d) === isoFromDate(y)) return `gestern ${t}`;
+  return d.toLocaleDateString('de-DE', { day: '2-digit', month: '2-digit', year: 'numeric' }) + ' ' + t;
+}
+
+function bakColl() { return cloud.db.collection('users').doc(cloud.user.uid).collection(CLOUDBAK_COLL); }
+
+function cloudBakErr(err, what) {
+  if (err && err.code === 'permission-denied') {
+    cloudBak.denied = true;
+    cloudBak.error = '';
+  } else {
+    cloudBak.error = what + (err && err.code ? ` (${err.code})` : '');
+    console.warn('Cloud-Sicherung', what, err);
+  }
+  renderCloudBak();
+}
+
+// Nach der Anmeldung: vorhandene Cloud-Sicherung lesen und prüfen, ob das Gerät deutlich weniger hat.
+async function checkCloudBackup() {
+  if (!cloud.user || !cloud.db || cloudBak.checking) return;
+  cloudBak.checking = true;
+  const uidNow = cloud.user.uid;
+  try {
+    let metaSnap, idxSnap;
+    try {
+      metaSnap = await bakColl().doc('aktuell').get({ source: 'server' });
+      idxSnap = await bakColl().doc('index').get({ source: 'server' });
+    } catch (err) {
+      if (err && err.code === 'permission-denied') throw err;
+      cloudBak.error = 'Keine Verbindung – Sicherung folgt, sobald Internet da ist.';
+      renderCloudBak();
+      return; // später erneut (online / Rückkehr in die App)
+    }
+    if (!cloud.user || cloud.user.uid !== uidNow) return;
+    cloudBak.denied = false; cloudBak.error = '';
+    cloudBak.meta = metaSnap.exists ? metaSnap.data() : null;
+    cloudBak.index = idxSnap.exists ? idxSnap.data() : null;
+    cloudBak.checked = true;
+    const local = backupStats(backupPayload()).total;
+    const m = cloudBak.meta;
+    const remote = m && m.stats ? (m.stats.total || 0) : 0;
+    const localHash = hashStr(JSON.stringify(backupPayload()));
+    if (m && m.hash !== localHash && remote > 0 && (local === 0 || (remote - local >= 5 && local < remote * 0.8))) {
+      cloudBak.guard = 'held';
+      renderCloudBak();
+      if (!cloudBak.asked) {
+        cloudBak.asked = true;
+        const txt = local === 0
+          ? `Auf diesem Gerät sind noch keine Einträge.\n\nIn deiner Cloud-Sicherung vom ${fmtWhen(m.savedAt)} liegen ${statsText(m.stats)}.\n\nJetzt wiederherstellen?`
+          : `Deine Cloud-Sicherung vom ${fmtWhen(m.savedAt)} enthält ${remote} Einträge, auf diesem Gerät sind nur ${local}.\n\nFehlende Einträge jetzt aus der Cloud ergänzen? (Auf dem Gerät wird nichts gelöscht.)`;
+        setTimeout(() => { if (confirm(txt)) restoreCloudSnapshot('aktuell', true); }, 300);
+      }
+      return;
+    }
+    cloudBak.guard = 'ok';
+    renderCloudBak();
+    scheduleCloudBackup(500);
+  } catch (err) {
+    cloudBakErr(err, 'Cloud-Sicherung konnte nicht gelesen werden');
+  } finally {
+    cloudBak.checking = false;
+  }
+}
+
+function scheduleCloudBackup(ms) {
+  cloudBak.dirty = true;
+  clearTimeout(cloudBak.timer);
+  cloudBak.timer = setTimeout(() => { uploadCloudBackup(false); }, ms == null ? 4000 : ms);
+}
+
+function partsOf(json) {
+  const parts = [];
+  for (let i = 0; i < json.length; i += CLOUDBAK_PART) parts.push(json.slice(i, i + CLOUDBAK_PART));
+  if (!parts.length) parts.push('');
+  return parts;
+}
+
+function writeSnapshotOps(batch, coll, id, parts, meta, oldParts) {
+  parts.forEach((d, i) => batch.set(coll.doc(`${id}_p${i}`), { d, i }));
+  for (let i = parts.length; i < (oldParts || 0); i++) batch.delete(coll.doc(`${id}_p${i}`));
+  batch.set(coll.doc(id), { ...meta, parts: parts.length });
+}
+
+function deleteSnapshotOps(batch, coll, id, parts) {
+  batch.delete(coll.doc(id));
+  for (let i = 0; i < (parts || 1); i++) batch.delete(coll.doc(`${id}_p${i}`));
+}
+
+async function uploadCloudBackup(force, keepOld) {
+  if (!cloud.user || !cloud.db) return;
+  if (!cloudBak.checked) { checkCloudBackup(); return; }
+  if (cloudBak.guard !== 'ok' && !force) { renderCloudBak(); return; }
+  if (cloudBak.running) { cloudBak.dirty = true; return; }
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) { renderCloudBak(); return; }
+  cloudBak.running = true;
+  cloudBak.dirty = false;
+  const uidNow = cloud.user.uid;
+  try {
+    const payload = backupPayload();
+    const json = JSON.stringify(payload);
+    const hash = hashStr(json);
+    const loc = cloudBakLocal();
+    const today = todayIso();
+    const index = cloudBak.index && Array.isArray(cloudBak.index.list) ? { list: cloudBak.index.list.slice() } : { list: [] };
+    const needDay = !index.list.some(x => x.id === `tag_${today}`);
+    if (!force && cloudBak.meta && cloudBak.meta.hash === hash && !needDay) {
+      if (loc.uid !== uidNow || loc.hash !== hash) cloudBakSaveLocal({ uid: uidNow, hash, at: cloudBak.meta.savedAt });
+      renderCloudBak();
+      return;
+    }
+    const stats = backupStats(payload);
+    const parts = partsOf(json);
+    const meta = {
+      savedAt: Date.now(), hash, stats, version: 2, app: APP_VERSION,
+      mitarbeiter: (state.employeeName || '').trim(), by: cloud.user.email || '',
+      geraet: (navigator.userAgent || '').slice(0, 120)
+    };
+    const coll = bakColl();
+    const batch = cloud.db.batch();
+    let ops = 0;
+    // Bewusst kleineren Stand sichern: alten Stand vorher als „vor_…“ aufheben
+    if (keepOld && keepOld.json != null && cloudBak.meta) {
+      const vid = `vor_${Date.now()}`;
+      const vparts = partsOf(keepOld.json);
+      writeSnapshotOps(batch, coll, vid, vparts, { ...cloudBak.meta, label: 'vorher' }, 0);
+      index.list.push({ id: vid, savedAt: cloudBak.meta.savedAt, stats: cloudBak.meta.stats, parts: vparts.length, kind: 'vor' });
+      ops += vparts.length + 1;
+    }
+    writeSnapshotOps(batch, coll, 'aktuell', parts, meta, cloudBak.meta ? cloudBak.meta.parts : 0);
+    ops += parts.length + 1;
+    if (needDay) {
+      writeSnapshotOps(batch, coll, `tag_${today}`, parts, { ...meta, label: today }, 0);
+      index.list.push({ id: `tag_${today}`, savedAt: meta.savedAt, stats, parts: parts.length, kind: 'tag' });
+      ops += parts.length + 1;
+    }
+    // Alte Stände aufräumen (nur Tagesstände > 14 und Vorher-Stände > 3)
+    index.list.sort((a, b) => (b.savedAt || 0) - (a.savedAt || 0));
+    const keep = []; let nTag = 0, nVor = 0;
+    index.list.forEach(x => {
+      const isVor = x.kind === 'vor';
+      if (isVor ? nVor++ < CLOUDBAK_VOR : nTag++ < CLOUDBAK_DAYS) keep.push(x);
+      else if (ops < 450) { deleteSnapshotOps(batch, coll, x.id, x.parts); ops += (x.parts || 1) + 1; }
+      else keep.push(x);
+    });
+    index.list = keep;
+    batch.set(coll.doc('index'), { list: keep, t: Date.now() });
+    await batch.commit();
+    if (!cloud.user || cloud.user.uid !== uidNow) return;
+    cloudBak.meta = { ...meta, parts: parts.length };
+    cloudBak.index = index;
+    cloudBak.denied = false; cloudBak.error = '';
+    cloudBakSaveLocal({ uid: uidNow, hash, at: meta.savedAt });
+    renderCloudBak();
+  } catch (err) {
+    cloudBakErr(err, 'Cloud-Sicherung fehlgeschlagen – neuer Versuch folgt');
+  } finally {
+    cloudBak.running = false;
+    if (cloudBak.dirty && cloudBak.guard === 'ok') scheduleCloudBackup(4000);
+  }
+}
+
+async function loadCloudSnapshot(id) {
+  const coll = bakColl();
+  const metaSnap = await coll.doc(id).get();
+  if (!metaSnap.exists) throw new Error('Stand nicht gefunden');
+  const meta = metaSnap.data();
+  let json = '';
+  for (let i = 0; i < (meta.parts || 1); i++) {
+    const p = await coll.doc(`${id}_p${i}`).get();
+    if (!p.exists) throw new Error('Sicherung unvollständig');
+    json += p.data().d || '';
+  }
+  return { meta, json, data: JSON.parse(json) };
+}
+
+async function restoreCloudSnapshot(id, noConfirm) {
+  if (!cloud.user || !cloud.db) { showToast('Bitte zuerst anmelden.'); return; }
+  let snap;
+  try {
+    showToast('Cloud-Sicherung wird geladen …', 4000);
+    snap = await loadCloudSnapshot(id);
+  } catch (err) {
+    alert('Cloud-Sicherung konnte nicht geladen werden' + (err && (err.code || err.message) ? ` (${err.code || err.message})` : '') + '. Bitte Internetverbindung prüfen.');
+    return;
+  }
+  const inStats = backupStats(snap.data);
+  if (!noConfirm && !confirm(`Cloud-Sicherung vom ${fmtWhen(snap.meta.savedAt)}\n\nInhalt: ${statsText(inStats)}.\n\nFehlende Einträge werden ergänzt. In der App wird nichts gelöscht oder überschrieben. Fortfahren?`)) return;
+  localSnapshot('vor dem Wiederherstellen aus der Cloud');
+  const msg = mergeBackupState({ ...snap.data, customers: {}, customerDeleted: {} }, inStats);
+  alert(msg.replace(/\n\d+ Kunden ergänzt\./, ''));
+  cloudBak.guard = 'ok';
+  scheduleCloudBackup(1000);
+  renderCloudBak();
+}
+
+// Gerät hat deutlich weniger als die Cloud, Nutzer will trotzdem den Gerätestand sichern
+async function keepDeviceState() {
+  if (!confirm('Den Stand dieses Geräts als neue Cloud-Sicherung speichern?\n\nDer bisherige Cloud-Stand wird nicht gelöscht, sondern als „vorheriger Stand“ aufgehoben und kann weiter wiederhergestellt werden.')) return;
+  let old;
+  try { old = await loadCloudSnapshot('aktuell'); } catch (err) {
+    alert('Der bisherige Cloud-Stand konnte nicht geladen werden – es wird vorsichtshalber nichts überschrieben. Bitte Internetverbindung prüfen.');
+    return;
+  }
+  cloudBak.guard = 'ok';
+  await uploadCloudBackup(true, { json: old.json });
+  showToast('Stand dieses Geräts gesichert, alter Stand aufgehoben.', 4000);
+}
+
+// ---- Lokale Sicherungspunkte (IndexedDB, letzte 10) – Schutz vor Fehlbedienung ----
+const SNAP_DB = 'stundenzettel_snaps';
+const SNAP_MAX = 10;
+const SNAP_DAY_KEY = 'stundenzettel_snapday_v1';
+
+function snapDb() {
+  return new Promise((resolve, reject) => {
+    if (!window.indexedDB) { reject(new Error('kein IndexedDB')); return; }
+    const req = indexedDB.open(SNAP_DB, 1);
+    req.onupgradeneeded = () => { req.result.createObjectStore('snaps', { keyPath: 'id' }); };
+    req.onsuccess = () => resolve(req.result);
+    req.onerror = () => reject(req.error);
+  });
+}
+
+async function snapList() {
+  const db = await snapDb();
+  return new Promise((resolve, reject) => {
+    const req = db.transaction('snaps', 'readonly').objectStore('snaps').getAll();
+    req.onsuccess = () => resolve((req.result || []).sort((a, b) => b.at - a.at));
+    req.onerror = () => reject(req.error);
+  });
+}
+
+// Erfasst den Stand SOFORT (synchron), schreibt dann im Hintergrund.
+function localSnapshot(reason) {
+  const json = JSON.stringify(backupPayload());
+  const rec = { id: 's' + Date.now() + Math.random().toString(36).slice(2, 5), at: Date.now(), reason, json, stats: backupStats(JSON.parse(json)) };
+  return (async () => {
+    try {
+      const db = await snapDb();
+      const all = await snapList();
+      const last = all[0];
+      if (last && last.json === json && reason === 'Tagesstand') return;
+      await new Promise((resolve, reject) => {
+        const tx = db.transaction('snaps', 'readwrite');
+        const st = tx.objectStore('snaps');
+        st.put(rec);
+        all.slice(SNAP_MAX - 1).forEach(x => st.delete(x.id));
+        tx.oncomplete = resolve; tx.onerror = () => reject(tx.error);
+      });
+    } catch (e) { console.warn('Lokaler Sicherungspunkt fehlgeschlagen', e); }
+  })();
+}
+
+function dailyLocalSnapshot() {
+  const today = todayIso();
+  let last = '';
+  try { last = localStorage.getItem(SNAP_DAY_KEY) || ''; } catch (e) { /* ignore */ }
+  if (last === today) return;
+  try { localStorage.setItem(SNAP_DAY_KEY, today); } catch (e) { /* ignore */ }
+  if (backupStats(backupPayload()).total > 0) localSnapshot('Tagesstand');
+}
+
+async function restoreLocalSnapshot(id) {
+  let rec;
+  try { rec = (await snapList()).find(x => x.id === id); } catch (e) { rec = null; }
+  if (!rec) { showToast('Sicherungspunkt nicht gefunden.'); return; }
+  const data = JSON.parse(rec.json);
+  const inStats = backupStats(data);
+  if (!confirm(`Sicherungspunkt vom ${fmtWhen(rec.at)} (${rec.reason})\n\nInhalt: ${statsText(inStats)}.\n\nFehlende Einträge werden ergänzt. In der App wird nichts gelöscht oder überschrieben. Fortfahren?`)) return;
+  localSnapshot('vor dem Wiederherstellen eines Sicherungspunkts');
+  const msg = mergeBackupState({ ...data, customers: {}, customerDeleted: {} }, inStats);
+  alert(msg.replace(/\n\d+ Kunden ergänzt\./, ''));
+}
+
+// ---- Oberfläche (Karte „Datensicherung“) ----
+function renderCloudBak() {
+  const el = $('cloudBakStatus');
+  if (!el) return;
+  const btns = $('cloudBakBtns');
+  let html = '', b = '';
+  if (!cloud.ready) {
+    html = 'Automatische Cloud-Sicherung nicht verfügbar – bitte regelmäßig als Datei sichern.';
+  } else if (!cloud.user) {
+    html = `<span class="status-warn"><svg class="ic" aria-hidden="true"><use href="#i-alert"/></svg><span>Nicht angemeldet – deine Stunden werden noch nicht automatisch gesichert. Oben bei „Anmeldung &amp; Abgleich“ anmelden, dann sichert die App jede Änderung automatisch in der Cloud.</span></span>`;
+  } else if (cloudBak.denied) {
+    html = `<span class="status-warn"><svg class="ic" aria-hidden="true"><use href="#i-alert"/></svg><span>Cloud-Sicherung noch nicht freigeschaltet (Firestore-Regel fehlt) – bitte bei Sebastian melden. Bis dahin als Datei sichern.</span></span>`;
+  } else if (cloudBak.guard === 'held' && cloudBak.meta) {
+    const m = cloudBak.meta;
+    html = `<span class="status-warn"><svg class="ic" aria-hidden="true"><use href="#i-alert"/></svg><span>Automatische Sicherung angehalten: In der Cloud liegen ${m.stats ? m.stats.total : '?'} Einträge (${fmtWhen(m.savedAt)}), auf diesem Gerät nur ${backupStats(backupPayload()).total}. Bitte wählen:</span></span>`;
+    b = `<button class="btn btn-primary" id="cbRestoreBtn">Fehlende aus der Cloud ergänzen</button><button class="btn btn-secondary" id="cbKeepBtn">Stand dieses Geräts sichern</button>`;
+  } else {
+    const m = cloudBak.meta;
+    const pending = cloudBak.running;
+    html = `<span class="status-ok"><svg class="ic" aria-hidden="true"><use href="#i-check"/></svg>Automatische Cloud-Sicherung aktiv</span>`;
+    if (m && m.savedAt) html += `<br>Zuletzt gesichert: ${fmtWhen(m.savedAt)} · ${m.stats ? m.stats.total : 0} Einträge${pending ? ' · wird aktualisiert …' : ''}`;
+    else html += `<br>${cloudBak.checked ? 'Erste Sicherung wird angelegt …' : 'Wird geprüft …'}`;
+    if (cloudBak.error) html += `<br><span class="status-warn"><svg class="ic" aria-hidden="true"><use href="#i-alert"/></svg><span>${escapeHtml(cloudBak.error)}</span></span>`;
+  }
+  el.innerHTML = html;
+  if (btns) {
+    btns.innerHTML = b;
+    btns.style.display = b ? '' : 'none';
+    if ($('cbRestoreBtn')) $('cbRestoreBtn').onclick = () => restoreCloudSnapshot('aktuell');
+    if ($('cbKeepBtn')) $('cbKeepBtn').onclick = keepDeviceState;
+  }
+  if ($('restoreDetails') && $('restoreDetails').open) renderRestoreList();
+}
+
+async function renderRestoreList() {
+  const box = $('restoreList');
+  if (!box) return;
+  const rows = [];
+  if (cloud.user && cloudBak.meta && !cloudBak.denied) {
+    rows.push({ src: 'cloud', id: 'aktuell', at: cloudBak.meta.savedAt, stats: cloudBak.meta.stats, label: 'Cloud · neuester Stand' });
+    ((cloudBak.index && cloudBak.index.list) || []).forEach(x => rows.push({ src: 'cloud', id: x.id, at: x.savedAt, stats: x.stats, label: x.kind === 'vor' ? 'Cloud · vorheriger Stand' : 'Cloud · Tagesstand' }));
+  }
+  let locals = [];
+  try { locals = await snapList(); } catch (e) { locals = []; }
+  locals.forEach(x => rows.push({ src: 'local', id: x.id, at: x.at, stats: x.stats, label: 'Gerät · ' + x.reason }));
+  if (!rows.length) { box.innerHTML = '<div class="hint">Noch keine Sicherungsstände vorhanden.</div>'; return; }
+  box.innerHTML = rows.map(r => `<div class="restore-row"><div><div class="restore-when">${escapeHtml(fmtWhen(r.at))}</div><div class="hint" style="margin:0;">${escapeHtml(r.label)} · ${r.stats ? r.stats.total : '?'} Einträge</div></div><button class="btn btn-secondary btn-sm" data-rsrc="${r.src}" data-rid="${escapeHtml(r.id)}">Einspielen</button></div>`).join('');
+  box.querySelectorAll('button[data-rid]').forEach(btn => {
+    btn.onclick = () => btn.dataset.rsrc === 'cloud' ? restoreCloudSnapshot(btn.dataset.rid) : restoreLocalSnapshot(btn.dataset.rid);
+  });
+}
+
+function initCloudBak() {
+  if ($('restoreDetails')) $('restoreDetails').addEventListener('toggle', () => { if ($('restoreDetails').open) renderRestoreList(); });
+  if ($('cloudBakNowBtn')) $('cloudBakNowBtn').addEventListener('click', async () => {
+    if (!cloud.user) { showToast('Bitte zuerst anmelden.'); return; }
+    if (!cloudBak.checked) { await checkCloudBackup(); if (cloudBak.guard !== 'ok') return; }
+    if (cloudBak.guard !== 'ok') { showToast('Bitte zuerst oben auswählen, welcher Stand gilt.'); return; }
+    await uploadCloudBackup(true);
+    if (!cloudBak.error && !cloudBak.denied) showToast('In der Cloud gesichert.');
+  });
+  const flush = () => { if (cloud.user && cloudBak.dirty && cloudBak.guard === 'ok') { clearTimeout(cloudBak.timer); uploadCloudBackup(false); } };
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'hidden') flush();
+    else if (cloud.user) { if (!cloudBak.checked) checkCloudBackup(); else if (cloudBak.error) scheduleCloudBackup(1000); dailyLocalSnapshot(); }
+  });
+  window.addEventListener('pagehide', flush);
+  window.addEventListener('online', () => { if (cloud.user) { if (!cloudBak.checked) checkCloudBackup(); else scheduleCloudBackup(1000); } });
+  setTimeout(dailyLocalSnapshot, 1500);
+  renderCloudBak();
+}
+
+function cloudBakOnAuth(user) {
+  clearTimeout(cloudBak.timer);
+  cloudBak = { ...cloudBak, checked: false, checking: false, guard: 'ok', meta: null, index: null, running: false, dirty: false, denied: false, error: '', asked: false };
+  if (user) checkCloudBackup();
+  renderCloudBak();
 }
 
 // ---------- Service Worker ----------
@@ -2657,6 +3072,7 @@ function cloudInit() {
     }
   }
   initSyncUi();
+  initCloudBak(); // v41
   updateSyncUI();
   window.addEventListener('online', () => { if (cloud.user) { loadAufmassNummern(false); scheduleAufmassStundenSync(); } });
 }
@@ -2674,6 +3090,7 @@ function onAuthChanged(user) {
     try { localStorage.removeItem(AUFMASS_CACHE_KEY); } catch (e) { /* ignore */ }
     refreshAllAufmassPickers();
   }
+  cloudBakOnAuth(user); // v41
   updateSyncUI();
 }
 

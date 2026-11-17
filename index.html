@@ -129,6 +129,12 @@
   .btn-danger{background:var(--red-tint); color:var(--red);}
   .btn-block-row{display:flex; gap:10px;}
   .btn-block-row .btn{margin-top:0;}
+  #cloudBakBtns{flex-direction:column;}
+  .restore-sum{font-weight:600; font-size:14.5px; cursor:pointer;}
+  .restore-row{display:flex; align-items:center; justify-content:space-between; gap:10px; padding:9px 0; border-top:1px solid var(--line);}
+  .restore-row:first-child{border-top:none;}
+  .restore-when{font-weight:600; font-size:14.5px;}
+  .btn.btn-sm{width:auto; min-height:38px; padding:8px 14px; font-size:14px; margin-top:0; flex-shrink:0;}
   datalist{display:none;}
   .entry-list{list-style:none; margin:0; padding:0;}
   .entry-group{margin-bottom:16px;}
@@ -512,7 +518,7 @@
   </div>
 
   <button type="button" class="btn btn-secondary settings-open" id="openSettingsBtn"><span class="ht ht-gray"><svg class="ic" aria-hidden="true"><use href="#i-settings"/></svg></span>Einstellungen &amp; Sicherung</button>
-  <div class="footer-note">Version 40</div>
+  <div class="footer-note">Version 41</div>
 </main>
 
 <main id="settingsView" style="display:none;">
@@ -545,7 +551,17 @@
 
   <div class="card">
     <h2><span class="ht ht-gray"><svg class="ic" aria-hidden="true"><use href="#i-database"/></svg></span>Datensicherung</h2>
-    <div class="hint" style="margin-top:0;">Falls die App auf dem Handy mal neu eingerichtet werden muss (z. B. bei einem Update-Problem): Hier alle Daten (aktive Einträge, Archiv, Kundenliste) als Datei sichern und in der neuen Version wieder einspielen. Beim Einspielen wird nichts überschrieben oder gelöscht: Fehlende Einträge werden ergänzt, auch in bereits vorhandenen Exporten, und anschließend wird geprüft, ob alle Einträge der Sicherung in der App sind. Wichtig am iPhone: Beim Löschen des App-Symbols vom Home-Bildschirm werden auch die Daten der App gelöscht – vorher immer sichern.</div>
+    <div class="hint" id="cloudBakStatus" style="margin-top:0;"></div>
+    <div class="btn-block-row" id="cloudBakBtns" style="margin-top:10px; display:none;"></div>
+    <div class="hint">Nach der Anmeldung sichert die App jede Änderung automatisch in der Cloud (nur für dich sichtbar). Die Einträge bleiben trotzdem auf diesem Gerät gespeichert; aus der Cloud wird nur auf Knopfdruck etwas zurückgeholt. Dabei werden fehlende Einträge ergänzt, gelöscht oder überschrieben wird nichts. Zusätzlich legt die App täglich einen Sicherungspunkt auf dem Gerät an.</div>
+    <details class="vac-card" id="restoreDetails" style="margin-top:10px;">
+      <summary><span class="restore-sum">Gesicherte Stände anzeigen / wiederherstellen</span></summary>
+      <div id="restoreList" style="margin-top:8px;"></div>
+    </details>
+    <div class="hint" style="margin-top:12px;">Sicherung als Datei (z. B. für OneDrive): Beim Einspielen wird ebenfalls nichts überschrieben oder gelöscht. Wichtig am iPhone: Beim Löschen des App-Symbols vom Home-Bildschirm werden die Daten auf dem Gerät gelöscht – mit Anmeldung sind sie in der Cloud gesichert.</div>
+    <div class="btn-block-row" style="margin-top:10px;">
+      <button class="btn btn-secondary" id="cloudBakNowBtn">Jetzt in Cloud sichern</button>
+    </div>
     <div class="btn-block-row" style="margin-top:10px;">
       <button class="btn btn-secondary" id="backupExportBtn">Sicherung exportieren</button>
       <button class="btn btn-secondary" id="backupImportBtn">Sicherung einspielen</button>
@@ -562,7 +578,7 @@
     </details>
   </div>
 
-  <div class="footer-note">Einträge bleiben lokal auf diesem Gerät gespeichert. Kundenstamm und Aufmaßnummern werden nach der Anmeldung abgeglichen; Einträge mit Aufmaßnummer werden für die Aufmaßsoftware bereitgestellt.<br>Version 40</div>
+  <div class="footer-note">Einträge bleiben auf diesem Gerät gespeichert und werden nach der Anmeldung automatisch in der Cloud gesichert. Kundenstamm und Aufmaßnummern werden abgeglichen; Einträge mit Aufmaßnummer werden für die Aufmaßsoftware bereitgestellt.<br>Version 41</div>
 </main>
 
 <div class="toast" id="toast"></div>
