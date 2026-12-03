@@ -1,0 +1,551 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Kundenstamm – Administrator</title>
+<meta name="robots" content="noindex, nofollow">
+<link rel="icon" href="../icons/icon-192.png">
+<style>
+  :root{
+    --orange:#ef5a24; --orange-dark:#d14a17; --orange-tint:#fdeee7; --orange-ink:#a8400f;
+    --ink:#1f2023; --bg:#f2f3f6; --card:#fff; --field:#f2f3f6; --text:#1b1c1f; --muted:#6b6f78; --line:#e6e7ea;
+    --green:#1d8a5b; --green-tint:#e3f4ec; --blue:#2563b8; --blue-tint:#e6eefb; --red:#c0392b; --red-tint:#fdecea;
+    --violet:#6a52c9; --violet-tint:#efebfb;
+  }
+  *{box-sizing:border-box;}
+  html,body{margin:0; background:var(--bg); color:var(--text); font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif; -webkit-font-smoothing:antialiased;}
+  header{position:sticky; top:0; z-index:10; background:rgba(255,255,255,.97); border-bottom:1px solid var(--line); padding:10px 20px; display:flex; align-items:center; gap:12px;}
+  header img{height:34px;}
+  header h1{font-size:17px; margin:0; font-weight:700;}
+  header .sub{font-size:12px; color:var(--muted);}
+  header .sp{flex:1;}
+  header .who{font-size:13px; color:var(--muted); text-align:right;}
+  main{max-width:1280px; margin:0 auto; padding:20px;}
+  .card{background:var(--card); border-radius:16px; padding:18px; box-shadow:0 1px 2px rgba(20,22,28,.04),0 4px 14px rgba(20,22,28,.04); margin-bottom:16px;}
+  .login{max-width:420px; margin:40px auto;}
+  h2{font-size:18px; margin:0 0 12px;}
+  label{display:block; font-size:13px; font-weight:600; color:var(--muted); margin:12px 0 6px;}
+  input[type=text],input[type=email],input[type=password],input[type=tel],select{width:100%; padding:10px 12px; border:1.5px solid transparent; border-radius:10px; font-size:15px; background:var(--field); color:var(--text); font-family:inherit; min-height:42px;}
+  input:focus,select:focus{outline:none; border-color:var(--orange); background:#fff; box-shadow:0 0 0 3px rgba(239,90,36,.12);}
+  .btn{border:none; border-radius:10px; padding:10px 16px; font-size:14.5px; font-weight:700; cursor:pointer; font-family:inherit; min-height:42px; display:inline-flex; align-items:center; justify-content:center; gap:6px; white-space:nowrap;}
+  .btn-primary{background:var(--orange); color:#fff;} .btn-primary:hover{background:var(--orange-dark);}
+  .btn-secondary{background:var(--field); color:var(--text);} .btn-secondary:hover{background:var(--line);}
+  .btn-danger{background:var(--red-tint); color:var(--red);}
+  .btn-sm{min-height:32px; padding:5px 10px; font-size:13px; border-radius:8px;}
+  .btn:disabled{opacity:.5; cursor:default;}
+  .msg{font-size:13.5px; margin-top:10px; color:var(--red); min-height:1em;}
+  .hint{font-size:13px; color:var(--muted); line-height:1.5;}
+  .toolbar{display:flex; flex-wrap:wrap; gap:10px; align-items:center;}
+  .toolbar input[type=text]{flex:1 1 260px; width:auto;}
+  .toolbar select{flex:0 0 auto; width:auto; min-width:220px;}
+  .stats{display:flex; flex-wrap:wrap; gap:8px; margin-top:12px;}
+  .pill{font-size:12.5px; font-weight:700; border-radius:20px; padding:4px 11px; background:var(--field); color:#4b4f57; cursor:pointer; border:none; font-family:inherit;}
+  .pill.warn{background:var(--orange-tint); color:var(--orange-ink);}
+  .pill.ok{background:var(--green-tint); color:var(--green);}
+  .pill.act{outline:2px solid var(--ink);}
+  table{width:100%; border-collapse:collapse; font-size:14px;}
+  th{text-align:left; font-size:12px; text-transform:uppercase; letter-spacing:.04em; color:var(--muted); padding:8px 10px; border-bottom:2px solid var(--line); cursor:pointer; user-select:none; white-space:nowrap; position:sticky; top:59px; background:#fff; z-index:2;}
+  th.sorted::after{content:" ▾";} th.sorted.asc::after{content:" ▴";}
+  td{padding:9px 10px; border-bottom:1px solid var(--line); vertical-align:top;}
+  tr:hover td{background:#fafafb;}
+  tr.del td{color:var(--muted); text-decoration:line-through;}
+  td.nm{font-weight:700;}
+  td .miss{color:var(--orange-ink); font-weight:600; font-size:12.5px;}
+  td .small{font-size:12px; color:var(--muted);}
+  .badge{display:inline-block; font-size:11.5px; font-weight:700; border-radius:20px; padding:1px 8px; margin:1px 2px 1px 0; background:var(--orange-tint); color:var(--orange-ink);}
+  .badge.done{background:var(--field); color:var(--muted); text-decoration:line-through;}
+  .badge.dup{background:var(--violet-tint); color:var(--violet);}
+  td.act{white-space:nowrap; text-align:right;}
+  .empty{padding:30px; text-align:center; color:var(--muted);}
+  /* Dialog */
+  .backdrop{position:fixed; inset:0; background:rgba(20,22,28,.45); z-index:50; display:none; align-items:flex-start; justify-content:center; overflow:auto; padding:40px 16px;}
+  .backdrop.show{display:flex;}
+  .dlg{background:#fff; border-radius:18px; width:100%; max-width:640px; padding:22px;}
+  .dlg h3{margin:0 0 4px; font-size:19px;}
+  .seg{display:flex; background:var(--field); border-radius:11px; padding:3px; gap:3px; margin-top:12px;}
+  .seg button{flex:1; padding:8px; border:none; background:transparent; border-radius:9px; font-size:14px; font-weight:600; color:var(--muted); cursor:pointer; font-family:inherit;}
+  .seg button.active{background:var(--ink); color:#fff;}
+  .row{display:flex; gap:10px;} .row > div{flex:1; min-width:0;}
+  .sec{font-size:14px; font-weight:700; margin:20px 0 4px; padding-top:14px; border-top:1px solid var(--line);}
+  .site{display:grid; grid-template-columns:1fr 1.5fr auto auto; gap:8px; align-items:center; margin-top:8px;}
+  .site input{min-height:36px; padding:7px 10px; font-size:14px;}
+  .chk{display:inline-flex; align-items:center; gap:5px; font-size:13px; font-weight:600; color:var(--muted); margin:0;}
+  .dlg-btns{display:flex; gap:10px; justify-content:flex-end; margin-top:20px; flex-wrap:wrap;}
+  .dlg-btns .sp{flex:1;}
+  .err{border-color:var(--red) !important; background:var(--red-tint) !important;}
+  .toast{position:fixed; left:50%; bottom:24px; transform:translateX(-50%); background:var(--ink); color:#fff; padding:11px 18px; border-radius:12px; font-size:14px; z-index:80; opacity:0; transition:opacity .25s; pointer-events:none; max-width:90%;}
+  .toast.show{opacity:1;}
+  .merge-box{background:var(--violet-tint); border-radius:12px; padding:12px; margin-top:10px;}
+  @media (max-width:760px){
+    main{padding:12px;}
+    thead{display:none;}
+    table, tbody, tr, td{display:block; width:100%;}
+    tr{border:1px solid var(--line); border-radius:12px; margin-bottom:8px; padding:6px 4px; background:#fff;}
+    td{border:none; padding:3px 10px;}
+    td.act{text-align:left;}
+    .site{grid-template-columns:1fr; }
+  }
+</style>
+</head>
+<body>
+<header>
+  <img src="../assets/logo.jpg" alt="Elektro Speckmann">
+  <div><h1>Kundenstamm – Administrator</h1><div class="sub">Gemeinsam für Stundenzettel- und Aufmaß-App</div></div>
+  <div class="sp"></div>
+  <div class="who" id="who"></div>
+</header>
+
+<main>
+  <!-- Anmeldung -->
+  <div class="card login" id="loginCard" style="display:none;">
+    <h2>Anmelden</h2>
+    <div class="hint">Mit demselben Konto wie in der Aufmaßsoftware. Danach wird das Admin-Passwort abgefragt.</div>
+    <form id="loginForm">
+      <label for="email">E-Mail</label><input type="email" id="email" autocomplete="username">
+      <label for="pw">Passwort</label><input type="password" id="pw" autocomplete="current-password">
+      <button class="btn btn-primary" style="width:100%; margin-top:16px;" type="submit">Anmelden</button>
+    </form>
+    <div class="msg" id="loginMsg"></div>
+  </div>
+
+  <!-- Admin-Passwort -->
+  <div class="card login" id="adminCard" style="display:none;">
+    <h2>Administrator</h2>
+    <div class="hint" id="adminHint">Bitte das Admin-Passwort eingeben (dasselbe wie in der Stunden-App).</div>
+    <form id="adminForm">
+      <label for="apw">Admin-Passwort</label><input type="password" id="apw" autocomplete="current-password">
+      <button class="btn btn-primary" style="width:100%; margin-top:16px;" type="submit">Entsperren</button>
+    </form>
+    <div class="msg" id="adminMsg"></div>
+    <button class="btn btn-secondary btn-sm" id="logout1" style="margin-top:10px;">Abmelden</button>
+  </div>
+
+  <!-- Liste -->
+  <div id="mainView" style="display:none;">
+    <div class="card">
+      <div class="toolbar">
+        <input type="text" id="q" placeholder="Suchen: Name, Straße, Ort, Telefon, Baustelle …" autocomplete="off">
+        <select id="filter">
+          <option value="alle">Alle Kunden</option>
+          <option value="ohneAdr">Ohne Adresse</option>
+          <option value="unvoll">Adresse unvollständig (Straße/PLZ/Ort fehlt)</option>
+          <option value="dup">Mögliche Doppelte</option>
+          <option value="sites">Mit Baustellen</option>
+          <option value="geloescht">Gelöschte</option>
+        </select>
+        <button class="btn btn-primary" id="newBtn">+ Neuer Kunde</button>
+        <button class="btn btn-secondary" id="csvBtn">CSV (Excel)</button>
+        <button class="btn btn-secondary" id="logout2">Abmelden</button>
+      </div>
+      <div class="stats" id="stats"></div>
+    </div>
+    <div class="card" style="padding:6px 8px;">
+      <table>
+        <thead><tr>
+          <th data-sort="name">Name</th><th data-sort="strasse">Straße</th><th data-sort="plz">PLZ / Ort</th><th data-sort="tel">Telefon</th>
+          <th data-sort="sites">Baustellen</th><th data-sort="t">Geändert</th><th></th>
+        </tr></thead>
+        <tbody id="tbody"></tbody>
+      </table>
+    </div>
+    <div class="hint" style="text-align:center;">Änderungen gelten sofort für alle Kollegen (Stundenzettel- und Aufmaß-App). Gelöscht wird nur „weich“ – unter „Gelöschte“ lässt sich ein Kunde wiederherstellen. Bereits erfasste Stunden und Aufmaße behalten den alten Namen.</div>
+  </div>
+</main>
+
+<div class="backdrop" id="bd"><div class="dlg" id="dlg"></div></div>
+<div class="toast" id="toast"></div>
+
+<script src="../vendor/firebase-app-compat.js"></script>
+<script src="../vendor/firebase-auth-compat.js"></script>
+<script src="../vendor/firebase-firestore-compat.js"></script>
+<script>
+'use strict';
+// Dasselbe Firebase-Projekt wie Stundenzettel- und Aufmaß-App (API-Key ist auf grunzelthuine.github.io beschränkt)
+const FIREBASE_CONFIG = {
+  apiKey: "AIzaSyC2Zuv9pLuKmNGQYmhgkVrdI3JPxjj0CJ4",
+  authDomain: "aufmass-app-57dab.firebaseapp.com",
+  projectId: "aufmass-app-57dab",
+  storageBucket: "aufmass-app-57dab.firebasestorage.app",
+  messagingSenderId: "909630787979",
+  appId: "1:909630787979:web:e8507f44a1b191b3b99f8e"
+};
+const COLL = 'kundenstamm';
+const ADMIN_MIN = 60;
+const $ = (id) => document.getElementById(id);
+const esc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const custKey = (n) => (n || '').trim().toLowerCase();
+let db, auth, user = null, unsub = null;
+let docs = {};        // key -> Firestore-Daten (auch gelöschte)
+let adminBis = 0;
+let sortKey = 'name', sortAsc = true;
+
+function toast(t, ms) { const el = $('toast'); el.textContent = t; el.classList.add('show'); clearTimeout(toast.tm); toast.tm = setTimeout(() => el.classList.remove('show'), ms || 3500); }
+
+/* ---------- Name / Adresse (gleiche Regeln wie Stunden-App v42 / Aufmaß-App v7.16) ---------- */
+function nameAus(p) {
+  if (!p) return '';
+  if (p.art === 'firma') return (p.firma || '').trim();
+  return [(p.nachname || '').trim(), (p.vorname || '').trim()].filter(Boolean).join(', ');
+}
+function adresseAus(a) {
+  if (!a) return '';
+  const t = (x) => (x || '').trim();
+  const l1 = [t(a.strasse), t(a.hausnr)].filter(Boolean).join(' ');
+  const l2 = [t(a.plz), t(a.ort)].filter(Boolean).join(' ');
+  let s = [l1, l2].filter(Boolean).join(', ');
+  if (t(a.tel)) s += (s ? ', ' : '') + 'Tel. ' + t(a.tel);
+  return s;
+}
+function adresseZerlegen(str) {
+  const out = { strasse: '', hausnr: '', plz: '', ort: '', tel: '' };
+  let s = (str || '').trim();
+  if (!s) return out;
+  const tm = s.match(/,?\s*(?:Tel\.?|Telefon|Mobil|Handy)\s*[:.]?\s*(.*)$/i);
+  if (tm) { out.tel = tm[1].trim(); s = s.slice(0, tm.index).trim(); }
+  const pm = s.match(/(?:^|,\s*|\s)(\d{5})\s+([^,]+?)\s*$/);
+  if (pm) { out.plz = pm[1]; out.ort = pm[2].trim(); s = s.slice(0, pm.index).replace(/,\s*$/, '').trim(); }
+  else {
+    const parts = s.split(',').map(x => x.trim()).filter(Boolean);
+    if (parts.length >= 2) { out.ort = parts.pop(); s = parts.join(', '); }
+    else if (parts.length === 1 && !/\d/.test(parts[0])) { out.ort = parts[0]; s = ''; }
+  }
+  const sm = s.match(/^(.*?)\s+(\d+\s*[a-zA-Z]?(?:\s*[-/]\s*\d+\s*[a-zA-Z]?)?)$/);
+  if (sm) { out.strasse = sm[1].trim(); out.hausnr = sm[2].replace(/\s+/g, ''); } else out.strasse = s;
+  return out;
+}
+function adrVon(c) { return c.adr && adresseAus(c.adr) === (c.address || '') ? { ...adresseZerlegen(''), ...c.adr } : adresseZerlegen(c.address); }
+function personRaten(t) {
+  t = (t || '').trim();
+  const leer = { art: 'privat', nachname: '', vorname: '', firma: '' };
+  if (/\b(gmbh|mbh|kg|ag|ug|ohg|gbr|e\.?\s?k\.?|e\.?\s?v\.?|firma|elektro|bau\w*|landwirtschaft|hof|gemeinde|stadt|schule|kirche|praxis|autohaus|tischlerei|bäckerei|metzgerei|zimmerei|sanitär|heizung|gaststätte|hotel|kindergarten|kita)\b/i.test(t)) return { ...leer, art: 'firma', firma: t };
+  if (t.includes(',')) { const [n, ...v] = t.split(','); return { ...leer, nachname: n.trim(), vorname: v.join(',').trim() }; }
+  return { ...leer, nachname: t };
+}
+function personVon(c) { return c.person && nameAus(c.person) === c.name ? c.person : personRaten(c.name); }
+// Für „mögliche Doppelte“: Nachname/Firma ohne Rechtsform, Umlaute vereinfacht
+function dupKey(name) {
+  let s = (name || '').toLowerCase().split(',')[0];
+  s = s.replace(/\b(gmbh|mbh|co|kg|ag|ug|ohg|gbr|e\.?\s?k|e\.?\s?v|firma|und|&)\b\.?/g, ' ')
+       .replace(/ä/g, 'ae').replace(/ö/g, 'oe').replace(/ü/g, 'ue').replace(/ß/g, 'ss')
+       .replace(/[^a-z0-9]+/g, ' ').trim();
+  return s;
+}
+
+/* ---------- Anmeldung ---------- */
+function show(view) {
+  $('loginCard').style.display = view === 'login' ? '' : 'none';
+  $('adminCard').style.display = view === 'admin' ? '' : 'none';
+  $('mainView').style.display = view === 'main' ? '' : 'none';
+}
+async function hashPw(pw, saltB64, iter) {
+  const unb64 = (str) => Uint8Array.from(atob(str), ch => ch.charCodeAt(0));
+  const key = await crypto.subtle.importKey('raw', new TextEncoder().encode(pw), 'PBKDF2', false, ['deriveBits']);
+  const bits = await crypto.subtle.deriveBits({ name: 'PBKDF2', hash: 'SHA-256', salt: unb64(saltB64), iterations: iter }, key, 256);
+  return btoa(String.fromCharCode(...new Uint8Array(bits)));
+}
+function init() {
+  firebase.initializeApp(FIREBASE_CONFIG);
+  auth = firebase.auth(); db = firebase.firestore();
+  auth.onAuthStateChanged(u => {
+    user = u || null;
+    $('who').innerHTML = user ? `Angemeldet: <b>${esc(user.email || user.uid)}</b>` : '';
+    if (!user) { stopSync(); show('login'); return; }
+    if (Date.now() < adminBis) { show('main'); startSync(); } else { show('admin'); setTimeout(() => $('apw').focus(), 50); }
+  });
+  $('loginForm').addEventListener('submit', async (e) => {
+    e.preventDefault(); $('loginMsg').textContent = '';
+    try { await auth.signInWithEmailAndPassword($('email').value.trim(), $('pw').value); }
+    catch (err) { $('loginMsg').textContent = /wrong-password|invalid-credential|user-not-found|invalid-login/.test(err.code || '') ? 'E-Mail oder Passwort falsch.' : 'Anmeldung fehlgeschlagen: ' + (err.message || err.code); }
+  });
+  $('adminForm').addEventListener('submit', async (e) => {
+    e.preventDefault(); $('adminMsg').textContent = '';
+    try {
+      const snap = await db.collection('appconfig').doc('admin').get();
+      const cfg = snap.exists && snap.data() && snap.data().hash ? snap.data() : null;
+      if (!cfg) { $('adminMsg').textContent = 'Es ist noch kein Admin-Passwort festgelegt (Stunden-App → Einstellungen → Administrator).'; return; }
+      if ((await hashPw($('apw').value, cfg.salt, cfg.iter || 150000)) !== cfg.hash) { $('adminMsg').textContent = 'Falsches Passwort.'; return; }
+      adminBis = Date.now() + ADMIN_MIN * 60000;
+      $('apw').value = '';
+      show('main'); startSync();
+    } catch (err) {
+      $('adminMsg').textContent = err && err.code === 'permission-denied' ? 'Keine Berechtigung (Firestore-Regel für „appconfig“ fehlt).' : 'Konnte nicht geprüft werden (Internet?).';
+    }
+  });
+  const logout = () => { adminBis = 0; auth.signOut(); };
+  $('logout1').addEventListener('click', logout); $('logout2').addEventListener('click', logout);
+  // Admin-Modus läuft nach 60 Minuten ab
+  setInterval(() => { if (user && adminBis && Date.now() > adminBis) { adminBis = 0; stopSync(); show('admin'); toast('Administrator-Zeit abgelaufen – bitte erneut entsperren.'); } }, 30000);
+}
+
+/* ---------- Daten ---------- */
+function startSync() {
+  if (unsub) return;
+  unsub = db.collection(COLL).onSnapshot(snap => {
+    snap.docChanges().forEach(ch => {
+      let key = (ch.doc.data() || {}).key;
+      if (!key) { try { key = decodeURIComponent(ch.doc.id); } catch (e) { key = ch.doc.id; } }
+      if (ch.type === 'removed') delete docs[key]; else docs[key] = { ...ch.doc.data(), key, _id: ch.doc.id };
+    });
+    render();
+  }, err => toast(err.code === 'permission-denied' ? 'Keine Berechtigung für den Kundenstamm (Firestore-Regel).' : 'Fehler beim Laden: ' + err.message, 6000));
+}
+function stopSync() { if (unsub) { try { unsub(); } catch (e) { /* egal */ } } unsub = null; docs = {}; }
+const ref = (key) => db.collection(COLL).doc(encodeURIComponent(key));
+const by = () => (user && (user.email || user.uid)) + ' (Admin)';
+
+/* ---------- Liste ---------- */
+function rows() {
+  const aktiv = Object.values(docs).filter(c => !c.del && c.name);
+  const dupCount = {};
+  aktiv.forEach(c => { const k = dupKey(c.name); if (k) dupCount[k] = (dupCount[k] || 0) + 1; });
+  return Object.values(docs).filter(c => c.name || c.del).map(c => {
+    const a = adrVon(c);
+    return { c, a, dup: !c.del && dupCount[dupKey(c.name)] > 1, sites: Array.isArray(c.sites) ? c.sites : [] };
+  });
+}
+function render() {
+  const all = rows();
+  const aktiv = all.filter(r => !r.c.del);
+  const n = {
+    alle: aktiv.length,
+    ohneAdr: aktiv.filter(r => !(r.c.address || '').trim()).length,
+    unvoll: aktiv.filter(r => (r.c.address || '').trim() && (!r.a.strasse || !r.a.plz || !r.a.ort)).length,
+    dup: aktiv.filter(r => r.dup).length,
+    sites: aktiv.filter(r => r.sites.length).length,
+    geloescht: all.filter(r => r.c.del).length
+  };
+  const f = $('filter').value;
+  const labels = { alle: 'Kunden', ohneAdr: 'ohne Adresse', unvoll: 'unvollständig', dup: 'mögliche Doppelte', sites: 'mit Baustellen', geloescht: 'gelöscht' };
+  $('stats').innerHTML = Object.keys(n).map(k => `<button class="pill ${k === 'alle' ? 'ok' : (n[k] && k !== 'sites' && k !== 'geloescht' ? 'warn' : '')} ${f === k ? 'act' : ''}" data-f="${k}">${n[k]} ${labels[k]}</button>`).join('');
+  const q = $('q').value.trim().toLowerCase();
+  let list = f === 'geloescht' ? all.filter(r => r.c.del) : aktiv;
+  if (f === 'ohneAdr') list = list.filter(r => !(r.c.address || '').trim());
+  if (f === 'unvoll') list = list.filter(r => (r.c.address || '').trim() && (!r.a.strasse || !r.a.plz || !r.a.ort));
+  if (f === 'dup') list = list.filter(r => r.dup);
+  if (f === 'sites') list = list.filter(r => r.sites.length);
+  if (q) list = list.filter(r => [r.c.name || r.c.key, r.c.address, ...r.sites.map(s => s.name + ' ' + (s.address || ''))].join(' ').toLowerCase().includes(q));
+  const val = (r) => ({ name: (r.c.name || r.c.key || '').toLowerCase(), strasse: (r.a.strasse + ' ' + r.a.hausnr).toLowerCase(), plz: (r.a.plz + ' ' + r.a.ort).toLowerCase(), tel: r.a.tel, sites: r.sites.length, t: r.c.t || 0 })[sortKey];
+  const cmp = (x, y) => { const a = val(x), b = val(y); const res = typeof a === 'number' ? a - b : String(a).localeCompare(String(b), 'de'); return sortAsc ? res : -res; };
+  if (f === 'dup') list.sort((x, y) => dupKey(x.c.name).localeCompare(dupKey(y.c.name), 'de') || cmp(x, y)); else list.sort(cmp);
+  document.querySelectorAll('th[data-sort]').forEach(th => { th.classList.toggle('sorted', th.dataset.sort === sortKey); th.classList.toggle('asc', th.dataset.sort === sortKey && sortAsc); });
+  const fmt = (t) => t > 1e11 ? new Date(t).toLocaleDateString('de-DE') : '';
+  $('tbody').innerHTML = list.length ? list.map(r => {
+    const c = r.c;
+    const noAdr = !(c.address || '').trim();
+    return `<tr class="${c.del ? 'del' : ''}" data-key="${esc(c.key)}">
+      <td class="nm">${esc(c.name || c.key)}${r.dup ? ' <span class="badge dup">doppelt?</span>' : ''}</td>
+      <td>${noAdr ? '<span class="miss">keine Adresse</span>' : esc([r.a.strasse, r.a.hausnr].filter(Boolean).join(' ')) || '<span class="miss">fehlt</span>'}</td>
+      <td>${noAdr ? '' : (esc([r.a.plz, r.a.ort].filter(Boolean).join(' ')) || '<span class="miss">fehlt</span>') + (!r.a.plz && r.a.ort ? ' <span class="miss">(PLZ fehlt)</span>' : '')}</td>
+      <td>${esc(r.a.tel)}</td>
+      <td>${r.sites.map(s => `<span class="badge ${s.done ? 'done' : ''}">${esc(s.name)}</span>`).join('')}</td>
+      <td><span class="small">${fmt(c.t)}${c.by ? '<br>' + esc(String(c.by).replace(/@.*$/, '')) : ''}</span></td>
+      <td class="act">${c.del ? '<button class="btn btn-secondary btn-sm" data-act="restore">Wiederherstellen</button>' : '<button class="btn btn-secondary btn-sm" data-act="edit">Bearbeiten</button>'}</td>
+    </tr>`;
+  }).join('') : `<tr><td colspan="7" class="empty">${Object.keys(docs).length ? 'Keine Treffer.' : 'Kundenstamm wird geladen …'}</td></tr>`;
+}
+
+/* ---------- Bearbeiten ---------- */
+let edit = null; // { key | null (neu), art, sites }
+function openEdit(key) {
+  const c = key ? docs[key] : { name: '', address: '', sites: [] };
+  const p = key ? personVon(c) : { art: 'privat', nachname: '', vorname: '', firma: '' };
+  const a = key ? adrVon(c) : adresseZerlegen('');
+  edit = { key, art: p.art === 'firma' ? 'firma' : 'privat', sites: (Array.isArray(c.sites) ? c.sites : []).map(s => ({ ...s })) };
+  const others = key ? Object.values(docs).filter(x => !x.del && x.name && x.key !== key).sort((x, y) => {
+    const dx = dupKey(x.name) === dupKey(c.name) ? 0 : 1, dy = dupKey(y.name) === dupKey(c.name) ? 0 : 1;
+    return dx - dy || x.name.localeCompare(y.name, 'de');
+  }) : [];
+  $('dlg').innerHTML = `
+    <h3>${key ? 'Kunde bearbeiten' : 'Neuer Kunde'}</h3>
+    ${key ? `<div class="hint">Zuletzt geändert ${c.t ? new Date(c.t).toLocaleString('de-DE') : '–'}${c.by ? ' von ' + esc(c.by) : ''}</div>` : ''}
+    <div class="seg" id="e-art"><button type="button" data-art="privat">Privat</button><button type="button" data-art="firma">Firma</button></div>
+    <div class="row" id="e-privat"><div><label>Nachname *</label><input type="text" id="e-nachname" value="${esc(p.nachname)}"></div><div><label>Vorname</label><input type="text" id="e-vorname" value="${esc(p.vorname)}"></div></div>
+    <div id="e-firma-box"><label>Firmenbezeichnung *</label><input type="text" id="e-firma" value="${esc(p.firma)}"></div>
+    <div class="sec">Adresse</div>
+    <div class="row"><div style="flex:3"><label>Straße</label><input type="text" id="e-strasse" value="${esc(a.strasse)}"></div><div><label>Nr.</label><input type="text" id="e-hausnr" value="${esc(a.hausnr)}"></div></div>
+    <div class="row"><div><label>PLZ</label><input type="text" id="e-plz" maxlength="5" inputmode="numeric" value="${esc(a.plz)}"></div><div style="flex:2.5"><label>Ort</label><input type="text" id="e-ort" value="${esc(a.ort)}"></div></div>
+    <label>Telefon</label><input type="tel" id="e-tel" value="${esc(a.tel)}">
+    ${key && c.address ? `<div class="hint" style="margin-top:6px;">Bisher gespeichert: „${esc(c.address)}“</div>` : ''}
+    <div class="sec">Baustellen</div>
+    <div id="e-sites"></div>
+    <button type="button" class="btn btn-secondary btn-sm" id="e-addsite" style="margin-top:8px;">+ Baustelle</button>
+    ${key ? `<div class="sec">Zusammenführen</div>
+      <div class="hint">Diesen Kunden in einen anderen übernehmen (z. B. bei doppelten Einträgen). Fehlende Adresse und Baustellen werden ergänzt, dieser Eintrag wird danach gelöscht.</div>
+      <div class="merge-box"><div class="row"><div style="flex:3"><select id="e-merge"><option value="">– Ziel-Kunde wählen –</option>${others.map(o => `<option value="${esc(o.key)}">${esc(o.name)}${dupKey(o.name) === dupKey(c.name) ? ' (ähnlich)' : ''}${o.address ? ' – ' + esc(o.address) : ''}</option>`).join('')}</select></div><div style="flex:0 0 auto;"><button type="button" class="btn btn-secondary" id="e-mergeBtn">Zusammenführen</button></div></div></div>` : ''}
+    <div class="msg" id="e-msg"></div>
+    <div class="dlg-btns">
+      ${key ? '<button type="button" class="btn btn-danger" id="e-del">Löschen</button>' : ''}
+      ${key ? '<button type="button" class="btn btn-secondary" id="e-clr">Adresse leeren</button>' : ''}
+      <span class="sp"></span>
+      <button type="button" class="btn btn-secondary" id="e-cancel">Abbrechen</button>
+      <button type="button" class="btn btn-primary" id="e-save">Speichern</button>
+    </div>`;
+  const setArt = (art) => {
+    edit.art = art;
+    document.querySelectorAll('#e-art button').forEach(b => b.classList.toggle('active', b.dataset.art === art));
+    $('e-privat').style.display = art === 'privat' ? '' : 'none';
+    $('e-firma-box').style.display = art === 'firma' ? '' : 'none';
+  };
+  setArt(edit.art);
+  $('e-art').addEventListener('click', (e) => {
+    const b = e.target.closest('button[data-art]'); if (!b || b.dataset.art === edit.art) return;
+    if (b.dataset.art === 'firma' && !$('e-firma').value.trim()) $('e-firma').value = [$('e-nachname').value.trim(), $('e-vorname').value.trim()].filter(Boolean).join(' ');
+    if (b.dataset.art === 'privat' && !$('e-nachname').value.trim()) $('e-nachname').value = $('e-firma').value.trim();
+    setArt(b.dataset.art);
+  });
+  const renderSites = () => {
+    $('e-sites').innerHTML = edit.sites.length ? edit.sites.map((s, i) => `<div class="site" data-i="${i}">
+      <input type="text" data-k="name" placeholder="Bezeichnung" value="${esc(s.name)}">
+      <input type="text" data-k="address" placeholder="Adresse" value="${esc(s.address || '')}">
+      <label class="chk"><input type="checkbox" data-k="done" ${s.done ? 'checked' : ''}> erledigt</label>
+      <button type="button" class="btn btn-danger btn-sm" data-rm="${i}">Entfernen</button></div>`).join('') : '<div class="hint">Keine Baustellen.</div>';
+  };
+  renderSites();
+  $('e-sites').addEventListener('input', (e) => {
+    const row = e.target.closest('.site'); if (!row) return;
+    const s = edit.sites[+row.dataset.i]; const k = e.target.dataset.k;
+    if (k === 'done') s.done = e.target.checked; else if (k) s[k] = e.target.value;
+  });
+  $('e-sites').addEventListener('change', (e) => { if (e.target.dataset.k === 'done') edit.sites[+e.target.closest('.site').dataset.i].done = e.target.checked; });
+  $('e-sites').addEventListener('click', (e) => {
+    const b = e.target.closest('[data-rm]'); if (!b) return;
+    const s = edit.sites[+b.dataset.rm];
+    if (!confirm(`Baustelle „${s.name}“ entfernen? (Besser „erledigt“ ankreuzen, dann bleibt sie erhalten.)`)) return;
+    edit.sites.splice(+b.dataset.rm, 1); renderSites();
+  });
+  $('e-addsite').addEventListener('click', () => { edit.sites.push({ id: 's' + Date.now().toString(36) + Math.random().toString(36).slice(2, 7), name: '', address: '', done: false, t: Date.now() }); renderSites(); });
+  $('e-cancel').addEventListener('click', closeEdit);
+  $('e-save').addEventListener('click', saveEdit);
+  if (key) {
+    $('e-del').addEventListener('click', () => delCustomer(key));
+    $('e-clr').addEventListener('click', () => { ['e-strasse', 'e-hausnr', 'e-plz', 'e-ort', 'e-tel'].forEach(id => { $(id).value = ''; }); toast('Adressfelder geleert – mit „Speichern“ übernehmen.'); });
+    $('e-mergeBtn').addEventListener('click', () => mergeInto(key, $('e-merge').value));
+  }
+  $('bd').classList.add('show');
+  setTimeout(() => $(edit.art === 'firma' ? 'e-firma' : 'e-nachname').focus(), 50);
+}
+function closeEdit() { $('bd').classList.remove('show'); edit = null; }
+function readForm() {
+  const v = (id) => $(id).value.trim();
+  const person = { art: edit.art, nachname: edit.art === 'privat' ? v('e-nachname') : '', vorname: edit.art === 'privat' ? v('e-vorname') : '', firma: edit.art === 'firma' ? v('e-firma') : '' };
+  const adr = { strasse: v('e-strasse'), hausnr: v('e-hausnr'), plz: v('e-plz'), ort: v('e-ort'), tel: v('e-tel') };
+  return { person, adr, name: nameAus(person), address: adresseAus(adr) };
+}
+function checkAdmin() { if (Date.now() < adminBis) return true; show('admin'); closeEdit(); toast('Administrator-Zeit abgelaufen – bitte erneut entsperren.'); return false; }
+
+async function saveEdit() {
+  if (!checkAdmin()) return;
+  document.querySelectorAll('#dlg .err').forEach(e => e.classList.remove('err'));
+  const f = readForm();
+  const bad = [];
+  if (edit.art === 'firma' ? !f.person.firma : !f.person.nachname) bad.push(edit.art === 'firma' ? 'e-firma' : 'e-nachname');
+  if (f.adr.plz && !/^\d{5}$/.test(f.adr.plz)) bad.push('e-plz');
+  if (bad.length) { bad.forEach(id => $(id).classList.add('err')); $('e-msg').textContent = bad.includes('e-plz') && bad.length === 1 ? 'Die PLZ muss 5 Ziffern haben.' : 'Bitte Nachname bzw. Firmenbezeichnung eintragen.'; return; }
+  const sites = edit.sites.filter(s => (s.name || '').trim()).map(s => ({ id: s.id, name: s.name.trim(), address: (s.address || '').trim(), done: !!s.done, t: s.t || Date.now() }));
+  const t = Date.now();
+  const oldKey = edit.key, newKey = custKey(f.name);
+  const data = { key: newKey, name: f.name, address: f.address, sites, person: f.person, t, by: by(), del: false };
+  if (f.address) { data.adr = f.adr; data.addrCleared = 0; }
+  else { data.adr = firebase.firestore.FieldValue.delete(); data.addrCleared = oldKey && (docs[oldKey].address || '') ? t : (docs[oldKey] && docs[oldKey].addrCleared) || 0; }
+  try {
+    if (!oldKey) {
+      if (docs[newKey] && !docs[newKey].del) { $('e-msg').textContent = `„${docs[newKey].name}“ gibt es schon.`; return; }
+      await ref(newKey).set(data, { merge: true });
+      toast(`„${f.name}“ angelegt.`);
+    } else if (newKey === oldKey) {
+      await ref(oldKey).set(data, { merge: true });
+      toast('Gespeichert.');
+    } else {
+      // Umbenennen: neuer Schlüssel, alter Eintrag wird weich gelöscht
+      const target = docs[newKey];
+      if (target && !target.del) {
+        if (!confirm(`„${target.name}“ gibt es schon.\nBeide Kunden zusammenführen? (Die Angaben aus diesem Formular werden übernommen, Baustellen beider Kunden bleiben erhalten.)`)) return;
+        data.sites = [...(Array.isArray(target.sites) ? target.sites : []), ...sites.filter(s => !(target.sites || []).some(x => x.id === s.id))];
+        if (!f.address && target.address) { data.address = target.address; if (target.adr) data.adr = target.adr; else delete data.adr; data.addrCleared = target.addrCleared || 0; }
+      }
+      const batch = db.batch();
+      batch.set(ref(newKey), data, { merge: true });
+      batch.set(ref(oldKey), { key: oldKey, del: true, t, by: by() }, { merge: true });
+      await batch.commit();
+      toast(`Umbenannt in „${f.name}“.`);
+    }
+    closeEdit();
+  } catch (err) { $('e-msg').textContent = 'Speichern fehlgeschlagen: ' + (err.code === 'permission-denied' ? 'keine Berechtigung' : err.message); }
+}
+
+async function mergeInto(srcKey, dstKey) {
+  if (!checkAdmin()) return;
+  if (!dstKey) { $('e-msg').textContent = 'Bitte einen Ziel-Kunden wählen.'; return; }
+  const src = docs[srcKey], dst = docs[dstKey];
+  if (!confirm(`„${src.name}“ in „${dst.name}“ übernehmen?\n\n„${src.name}“ wird danach gelöscht. Fehlende Adresse und Baustellen werden bei „${dst.name}“ ergänzt.`)) return;
+  const t = Date.now();
+  const upd = { t, by: by(), del: false, sites: [...(Array.isArray(dst.sites) ? dst.sites : []), ...(Array.isArray(src.sites) ? src.sites : []).filter(s => !(dst.sites || []).some(x => x.id === s.id))] };
+  if (!(dst.address || '').trim() && (src.address || '').trim()) { upd.address = src.address; if (src.adr) upd.adr = src.adr; upd.addrCleared = 0; }
+  try {
+    const batch = db.batch();
+    batch.set(ref(dstKey), upd, { merge: true });
+    batch.set(ref(srcKey), { key: srcKey, del: true, t, by: by() }, { merge: true });
+    await batch.commit();
+    toast(`Zusammengeführt in „${dst.name}“.`);
+    closeEdit();
+  } catch (err) { $('e-msg').textContent = 'Fehlgeschlagen: ' + err.message; }
+}
+
+async function delCustomer(key) {
+  if (!checkAdmin()) return;
+  const c = docs[key];
+  if (!confirm(`„${c.name}“ aus dem Kundenstamm löschen?\n\nEr verschwindet bei allen Kollegen aus den Vorschlägen. Bereits erfasste Stunden und Aufmaße bleiben unverändert. Unter „Gelöschte“ kann er wiederhergestellt werden.`)) return;
+  try { await ref(key).set({ key, del: true, t: Date.now(), by: by() }, { merge: true }); toast(`„${c.name}“ gelöscht.`); closeEdit(); }
+  catch (err) { $('e-msg').textContent = 'Löschen fehlgeschlagen: ' + err.message; }
+}
+async function restore(key) {
+  if (!checkAdmin()) return;
+  const c = docs[key];
+  if (!c.name) { toast('Zu diesem Eintrag ist kein Name gespeichert – bitte neu anlegen.'); return; }
+  try { await ref(key).set({ del: false, t: Date.now(), by: by() }, { merge: true }); toast(`„${c.name}“ wiederhergestellt.`); }
+  catch (err) { toast('Fehlgeschlagen: ' + err.message); }
+}
+
+/* ---------- CSV ---------- */
+function exportCsv() {
+  const list = rows().filter(r => !r.c.del).sort((x, y) => x.c.name.localeCompare(y.c.name, 'de'));
+  const q = (s) => '"' + String(s == null ? '' : s).replace(/"/g, '""') + '"';
+  const head = ['Name', 'Art', 'Nachname', 'Vorname', 'Firma', 'Straße', 'Nr.', 'PLZ', 'Ort', 'Telefon', 'Adresse (eine Zeile)', 'Baustellen', 'Geändert', 'Von'];
+  const lines = [head.map(q).join(';')].concat(list.map(r => {
+    const p = personVon(r.c);
+    return [r.c.name, p.art === 'firma' ? 'Firma' : 'Privat', p.nachname, p.vorname, p.firma, r.a.strasse, r.a.hausnr, r.a.plz, r.a.ort, r.a.tel, r.c.address || '',
+      r.sites.map(s => s.name + (s.address ? ' (' + s.address + ')' : '') + (s.done ? ' [erledigt]' : '')).join(' | '),
+      r.c.t ? new Date(r.c.t).toLocaleString('de-DE') : '', r.c.by || ''].map(q).join(';');
+  }));
+  const blob = new Blob(['﻿' + lines.join('\r\n')], { type: 'text/csv;charset=utf-8' });
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = `Kundenstamm_${new Date().toISOString().slice(0, 10)}.csv`;
+  document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+}
+
+/* ---------- Ereignisse ---------- */
+$('q').addEventListener('input', render);
+$('filter').addEventListener('change', render);
+$('stats').addEventListener('click', (e) => { const b = e.target.closest('[data-f]'); if (b) { $('filter').value = b.dataset.f; render(); } });
+document.querySelectorAll('th[data-sort]').forEach(th => th.addEventListener('click', () => {
+  if (sortKey === th.dataset.sort) sortAsc = !sortAsc; else { sortKey = th.dataset.sort; sortAsc = th.dataset.sort !== 't'; }
+  render();
+}));
+$('tbody').addEventListener('click', (e) => {
+  const tr = e.target.closest('tr[data-key]'); if (!tr) return;
+  const act = e.target.closest('[data-act]');
+  if (act && act.dataset.act === 'restore') { restore(tr.dataset.key); return; }
+  if (!docs[tr.dataset.key].del) openEdit(tr.dataset.key);
+});
+$('newBtn').addEventListener('click', () => openEdit(null));
+$('csvBtn').addEventListener('click', exportCsv);
+$('bd').addEventListener('click', (e) => { if (e.target === $('bd')) closeEdit(); });
+document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && $('bd').classList.contains('show')) closeEdit(); });
+
+if (window.firebase) init(); else { show('login'); $('loginMsg').textContent = 'Firebase konnte nicht geladen werden.'; }
+</script>
+</body>
+</html>
