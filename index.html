@@ -60,7 +60,7 @@
   .ht-ink{background:var(--ink); color:#fff;}
   label{display:block; font-size:13px; font-weight:600; color:var(--muted); margin:14px 0 6px;}
   label:first-child{margin-top:0;}
-  input[type=text], input[type=date], input[type=number], input[type=time], input[type=email], input[type=password], textarea, select{
+  input[type=text], input[type=date], input[type=number], input[type=time], input[type=email], input[type=password], input[type=tel], textarea, select{
     width:100%; padding:12px 14px; border:1.5px solid transparent; border-radius:12px;
     font-size:16px; background:var(--field); color:var(--text); font-family:inherit; min-height:48px;
     -webkit-appearance:none; appearance:none; transition:border-color .15s, background .15s, box-shadow .15s;
@@ -310,6 +310,51 @@
   .loc-btn.busy{opacity:.75;}
   .loc-btn.busy svg.ic{animation:locpulse 1s ease-in-out infinite;}
   @keyframes locpulse{50%{transform:scale(.8);}}
+  /* v42: Eingabe in drei Kacheln */
+  .test-flag{display:inline-block; margin-top:3px; font-size:10.5px; font-weight:800; letter-spacing:.06em; color:#fff; background:var(--red); border-radius:6px; padding:1px 7px;}
+  #entryForm .draft-banner{margin-bottom:12px;}
+  .tile{border:2px solid transparent; transition:border-color .2s, background .2s; scroll-margin-top:calc(84px + env(safe-area-inset-top));}
+  .tile-head{display:flex; align-items:center; gap:10px; margin-bottom:12px;}
+  .tile-title{font-size:16.5px; font-weight:700; letter-spacing:-.01em; flex:1;}
+  .step{width:28px; height:28px; border-radius:50%; background:var(--ink); color:#fff; font-size:14px; font-weight:800; display:inline-flex; align-items:center; justify-content:center; flex:0 0 auto;}
+  .tile-state{font-size:12px; font-weight:700; border-radius:20px; padding:3px 10px; white-space:nowrap;}
+  .tile-state:empty{display:none;}
+  .tile-state.ok{background:var(--green-tint); color:var(--green);}
+  .tile-state.req{background:var(--orange); color:#fff;}
+  .tile.done .step{background:var(--green);}
+  .tile.collapsed .tile-head{margin-bottom:8px;}
+  .cust-summary .cs-main{width:100%; display:flex; align-items:center; gap:10px; text-align:left; border:none; background:var(--field); border-radius:12px; padding:12px 14px; cursor:pointer; font-family:inherit; color:var(--text);}
+  .cust-summary{margin-top:8px;}
+  .cs-pin{width:17px !important; height:17px !important; color:var(--orange);}
+  .cs-addr{flex:1; min-width:0; font-size:14px; color:var(--text); line-height:1.35;}
+  .cs-addr.miss{color:var(--orange-ink); font-weight:600;}
+  .cs-change{display:inline-flex; align-items:center; gap:4px; font-size:13.5px; font-weight:700; color:var(--orange-ink); white-space:nowrap;}
+  .cs-change svg.ic{width:15px; height:15px;}
+  .cust-form{margin-top:10px; padding:12px 14px 14px; border-radius:14px; background:var(--field);}
+  .cust-form input{background-color:#fff;}
+  .cust-form .segmented{background:#fff; margin-top:8px;}
+  .cust-form .segmented button.active{background:var(--ink); color:#fff;}
+  .cf-title{font-size:15px; font-weight:700;}
+  .cf-sub{font-size:13px; font-weight:700; color:var(--text); margin-top:16px;}
+  .cust-form .btn{margin-top:0;}
+  .cust-form .field-err{border-color:var(--red) !important; background:var(--red-tint) !important;}
+  .tile-desc{border-color:var(--orange); background:linear-gradient(var(--orange-tint), #fff 70px);}
+  .tile-desc .step{background:var(--orange);}
+  .tile-desc textarea#f-desc{background:#fff; border:2px solid #f6b89f; min-height:110px; font-size:17px;}
+  .tile-desc textarea#f-desc:focus{border-color:var(--orange);}
+  .tile-desc.done{border-color:var(--green); background:#fff;}
+  .tile-desc.done .step{background:var(--green);}
+  .tile-desc.done textarea#f-desc{border-color:transparent; background:var(--field);}
+  .tile-missing{display:none; margin-top:10px; padding:10px 12px; border-radius:12px; background:var(--red-tint); color:var(--red); font-size:14px; font-weight:700;}
+  .tile.missing{border-color:var(--red) !important; background:#fff;}
+  .tile.missing .tile-missing{display:block;}
+  .tile.missing .step{background:var(--red);}
+  .tile.shake{animation:tileshake .45s;}
+  @keyframes tileshake{20%,60%{transform:translateX(-7px);}40%,80%{transform:translateX(7px);}}
+  .save-check{font-size:13.5px; font-weight:600; color:var(--muted); text-align:center; margin:4px 0 0;}
+  .save-check:empty{display:none;}
+  .save-check .miss{color:var(--red);}
+  .btn-save{margin-top:10px; margin-bottom:22px;}
 </style>
 </head>
 <body>
@@ -360,39 +405,69 @@
 
 <main id="mainView">
 
-  <div class="card">
-    <h2><span class="ht ht-orange"><svg class="ic" aria-hidden="true"><use href="#i-pencil-plus"/></svg></span>Neuer Eintrag</h2>
+  <section id="entryForm">
+  <div class="draft-banner" id="draftBanner" style="display:none;">
+    <svg class="ic" aria-hidden="true"><use href="#i-restore"/></svg>
+    <span id="draftBannerText">Angefangener Eintrag wiederhergestellt.</span>
+    <button type="button" class="link-btn" id="draftDiscardBtn">Verwerfen</button>
+  </div>
 
-    <div class="draft-banner" id="draftBanner" style="display:none;">
-      <svg class="ic" aria-hidden="true"><use href="#i-restore"/></svg>
-      <span id="draftBannerText">Angefangener Eintrag wiederhergestellt.</span>
-      <button type="button" class="link-btn" id="draftDiscardBtn">Verwerfen</button>
-    </div>
-    <details class="dictate-box" id="freetextBox">
-      <summary><svg class="ic" aria-hidden="true"><use href="#i-mic"/></svg>Per Satz erfassen</summary>
-      <textarea id="f-freetext" rows="3" placeholder="z. B. „Ich war heute von 7:30 bis 15:30 bei Müller und habe Lampen installiert, 45 Minuten Pause.“"></textarea>
-      <button type="button" class="btn btn-secondary" id="parseFreeTextBtn" style="margin-top:8px; padding:10px;">Satz analysieren</button>
-    </details>
+  <!-- Kachel 1: Kunde -->
+  <div class="card tile" id="tileCust">
+    <div class="tile-head"><span class="step">1</span><span class="tile-title">Kunde</span><span class="tile-state" id="custState"></span></div>
 
-    <label for="f-date">Datum</label>
-    <div class="date-nav">
-      <button type="button" id="datePrevBtn" class="date-arrow-btn" aria-label="Ein Tag zurück"><svg class="ic" aria-hidden="true"><use href="#i-left"/></svg></button>
-      <input type="date" id="f-date">
-      <button type="button" id="dateNextBtn" class="date-arrow-btn" aria-label="Ein Tag vor"><svg class="ic" aria-hidden="true"><use href="#i-right"/></svg></button>
-    </div>
-    <div class="quickbtns">
-      <button type="button" class="qbtn" data-date-shift="0">Heute</button>
-      <button type="button" class="qbtn" data-date-shift="-1">Gestern</button>
-    </div>
-
-    <label for="f-customer">Kunde</label>
-    <div class="cust-wrap">
-      <div class="cust-row">
-        <input type="text" id="f-customer" placeholder="z. B. Müller" autocomplete="off">
-        <button type="button" class="near-btn" id="nearCustBtn" title="Kunde in der Nähe" aria-label="Kunde in der Nähe suchen"><svg class="ic" aria-hidden="true"><use href="#i-pin"/></svg></button>
+    <div id="custEditor">
+      <div class="cust-wrap">
+        <div class="cust-row">
+          <input type="text" id="f-customer" placeholder="Kunde suchen – Name oder Firma" autocomplete="off">
+          <button type="button" class="near-btn" id="nearCustBtn" title="Kunde in der Nähe" aria-label="Kunde in der Nähe suchen"><svg class="ic" aria-hidden="true"><use href="#i-pin"/></svg></button>
+        </div>
+        <div class="suggest" id="customerSuggest"></div>
       </div>
-      <div class="suggest" id="customerSuggest"></div>
+      <div class="cust-summary" id="custSummary" style="display:none;">
+        <button type="button" class="cs-main" id="custEditBtn">
+          <svg class="ic cs-pin" aria-hidden="true"><use href="#i-pin"/></svg>
+          <span class="cs-addr" id="csAddr"></span>
+          <span class="cs-change"><svg class="ic" aria-hidden="true"><use href="#i-edit"/></svg>Bearbeiten</span>
+        </button>
+      </div>
+
+      <div class="cust-form" id="custForm" style="display:none;">
+        <div class="cf-title" id="cfTitle">Neuer Kunde</div>
+        <div id="cfNameBox">
+          <div class="segmented" id="cfKind">
+            <button type="button" class="active" data-kind="privat">Privat</button>
+            <button type="button" data-kind="firma">Firma</button>
+          </div>
+          <div class="row" id="cfPrivat">
+            <div><label for="c-nachname">Nachname *</label><input type="text" id="c-nachname" autocomplete="off" autocapitalize="words"></div>
+            <div><label for="c-vorname">Vorname</label><input type="text" id="c-vorname" autocomplete="off" autocapitalize="words"></div>
+          </div>
+          <div id="cfFirma" style="display:none;">
+            <label for="c-firma">Firmenbezeichnung *</label><input type="text" id="c-firma" autocomplete="off">
+          </div>
+          <div class="hint" id="cfNameHint" style="display:none;">Den Namen ändern darf nur der Administrator (Passwort-Abfrage). Die Adresse kann jeder ändern.</div>
+        </div>
+        <div class="cf-sub" id="cfAddrTitle">Adresse</div>
+        <div class="row">
+          <div style="flex:3;"><label for="c-strasse">Straße</label><input type="text" id="c-strasse" autocomplete="off" autocapitalize="words"></div>
+          <div style="flex:1.2;"><label for="c-nr">Nr.</label><input type="text" id="c-nr" autocomplete="off"></div>
+        </div>
+        <div class="row">
+          <div style="flex:1.4;"><label for="c-plz">PLZ</label><input type="text" id="c-plz" inputmode="numeric" maxlength="5" autocomplete="off"></div>
+          <div style="flex:3;"><label for="c-ort">Ort</label><input type="text" id="c-ort" autocomplete="off" autocapitalize="words"></div>
+        </div>
+        <label for="c-tel">Telefon (optional)</label>
+        <input type="tel" id="c-tel" autocomplete="off">
+        <button type="button" class="loc-btn" data-loc-fields="c"><svg class="ic" aria-hidden="true"><use href="#i-pin"/></svg>Adresse aus Standort</button>
+        <div class="btn-block-row" style="margin-top:14px;">
+          <button type="button" class="btn btn-secondary" id="cfCancel">Abbrechen</button>
+          <button type="button" class="btn btn-primary" id="cfApply">Übernehmen</button>
+        </div>
+      </div>
     </div>
+
+    <input type="hidden" id="f-customer-address">
     <div class="quickbtns site-row" id="siteRow" style="display:none;"></div>
     <div class="site-form" id="siteForm" style="display:none;">
       <div class="site-form-title" id="siteFormTitle">Neue Baustelle</div>
@@ -406,14 +481,34 @@
         <button type="button" class="btn btn-primary" id="s-save">Baustelle speichern</button>
       </div>
     </div>
-    <div id="newCustomerBox" style="display:none;">
-      <label for="f-customer-address">Adresse (Neukunde) — Straße/Ort, Telefon</label>
-      <textarea id="f-customer-address" rows="2" placeholder="z. B. Hauptstraße 1, 49832 Freren, Tel. 0591 123456"></textarea>
-      <button type="button" class="loc-btn" data-loc-target="f-customer-address"><svg class="ic" aria-hidden="true"><use href="#i-pin"/></svg>Adresse aus Standort</button>
-    </div>
+    <div class="tile-missing" id="custMissing">Bitte zuerst einen Kunden auswählen oder anlegen.</div>
+  </div>
 
-    <label for="f-desc">Arbeitsbeschreibung</label>
-    <textarea id="f-desc" rows="2" placeholder="Antippen und über die Mikrofon-Taste der Tastatur diktieren …"></textarea>
+  <!-- Kachel 2: Arbeitsbeschreibung (Pflicht, deutlich hervorgehoben) -->
+  <div class="card tile tile-desc" id="tileDesc">
+    <div class="tile-head"><span class="step">2</span><span class="tile-title">Arbeitsbeschreibung</span><span class="tile-state req" id="descState">Pflichtfeld</span></div>
+    <textarea id="f-desc" rows="4" placeholder="Was wurde gemacht? Antippen und über das Mikrofon der Tastatur diktieren …"></textarea>
+    <div class="tile-missing" id="descMissing">Ohne Arbeitsbeschreibung kann der Eintrag nicht gespeichert werden.</div>
+    <label>Aufmaß</label>
+    <div class="segmented" id="aufmassSeg">
+      <button type="button" class="active" data-aufmass="nein">Nein</button>
+      <button type="button" data-aufmass="ja">Ja</button>
+    </div>
+    <div id="f-nrHost"></div>
+  </div>
+
+  <!-- Kachel 3: Datum, Zeit & Pause -->
+  <div class="card tile" id="tileTime">
+    <div class="tile-head"><span class="step">3</span><span class="tile-title">Datum, Zeit &amp; Pause</span></div>
+    <div class="date-nav">
+      <button type="button" id="datePrevBtn" class="date-arrow-btn" aria-label="Ein Tag zurück"><svg class="ic" aria-hidden="true"><use href="#i-left"/></svg></button>
+      <input type="date" id="f-date" aria-label="Datum">
+      <button type="button" id="dateNextBtn" class="date-arrow-btn" aria-label="Ein Tag vor"><svg class="ic" aria-hidden="true"><use href="#i-right"/></svg></button>
+    </div>
+    <div class="quickbtns">
+      <button type="button" class="qbtn" data-date-shift="0">Heute</button>
+      <button type="button" class="qbtn" data-date-shift="-1">Gestern</button>
+    </div>
 
     <label>Zeit</label>
     <div class="segmented" id="timeModeSeg">
@@ -445,17 +540,11 @@
       <button type="button" class="qbtn" data-break="45">45 Min</button>
     </div>
     <input type="number" id="f-break-custom" placeholder="Andere Pause in Minuten" style="margin-top:8px;">
-
-    <label>Aufmaß</label>
-    <div class="segmented" id="aufmassSeg">
-      <button type="button" class="active" data-aufmass="nein">Nein</button>
-      <button type="button" data-aufmass="ja">Ja</button>
-    </div>
-    <div id="f-nrHost"></div>
-
-
-    <button class="btn btn-primary" id="saveEntryBtn">Eintrag speichern</button>
   </div>
+
+  <div class="save-check" id="saveCheck"></div>
+  <button class="btn btn-primary btn-save" id="saveEntryBtn">Eintrag speichern</button>
+  </section>
 
   <div class="card">
     <details class="vac-card" id="vacationCard">
@@ -518,7 +607,7 @@
   </div>
 
   <button type="button" class="btn btn-secondary settings-open" id="openSettingsBtn"><span class="ht ht-gray"><svg class="ic" aria-hidden="true"><use href="#i-settings"/></svg></span>Einstellungen &amp; Sicherung</button>
-  <div class="footer-note">Version 41</div>
+  <div class="footer-note">Version 42</div>
 </main>
 
 <main id="settingsView" style="display:none;">
@@ -578,7 +667,7 @@
     </details>
   </div>
 
-  <div class="footer-note">Einträge bleiben auf diesem Gerät gespeichert und werden nach der Anmeldung automatisch in der Cloud gesichert. Kundenstamm und Aufmaßnummern werden abgeglichen; Einträge mit Aufmaßnummer werden für die Aufmaßsoftware bereitgestellt.<br>Version 41</div>
+  <div class="footer-note">Einträge bleiben auf diesem Gerät gespeichert und werden nach der Anmeldung automatisch in der Cloud gesichert. Kundenstamm und Aufmaßnummern werden abgeglichen; Einträge mit Aufmaßnummer werden für die Aufmaßsoftware bereitgestellt.<br>Version 42</div>
 </main>
 
 <div class="toast" id="toast"></div>

@@ -1,4 +1,6 @@
-const CACHE_NAME = 'stundenzettel-v41';
+// v42: Test- und echte App liegen auf derselben Domain → nur eigene Caches anfassen
+const CACHE_PREFIX = 'stundenzettel-v';
+const CACHE_NAME = CACHE_PREFIX + '42'; // = stundenzettel-v42
 const ASSETS = [
   './',
   './index.html',
@@ -26,7 +28,7 @@ self.addEventListener('install', (event) => {
 self.addEventListener('activate', (event) => {
   event.waitUntil(
     caches.keys().then((keys) => Promise.all(
-      keys.filter((k) => k !== CACHE_NAME).map((k) => caches.delete(k))
+      keys.filter((k) => k.startsWith(CACHE_PREFIX) && k !== CACHE_NAME).map((k) => caches.delete(k))
     )).then(() => self.clients.claim())
   );
 });

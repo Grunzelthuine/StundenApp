@@ -75,3 +75,6 @@ const SYNC = {
   customersCollection: 'kundenstamm',                     // gemeinsam für alle Kollegen + Aufmaß-App
   aufmassCollections: ['am2_aufmasse', 'am2_bauaufmasse'] // users/{uid}/… (nur lesen)
 };
+
+// v42: Echte App – kein Testbetrieb (in StundenApp-Test steht hier window.APP_ENV = { test: true })
+window.APP_ENV = { test: false };

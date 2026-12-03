@@ -2,6 +2,16 @@
    Speicherung: localStorage (Einträge lokal); Kundenstamm + Aufmaßnummern zusätzlich über Firebase
 */
 
+// v42: Testversion läuft getrennt von der echten App (gleiche Domain grunzelthuine.github.io!):
+// eigene Gerätedaten (Präfix), keine Cloud-Sicherung, keine Schreibzugriffe auf den gemeinsamen
+// Kundenstamm / Aufmaß-Stunden / Admin. Gesteuert über window.APP_ENV in config.js.
+const IS_TEST = !!(window.APP_ENV && window.APP_ENV.test);
+const LS = IS_TEST ? {
+  getItem: (k) => localStorage.getItem('sztest:' + k),
+  setItem: (k, v) => localStorage.setItem('sztest:' + k, v),
+  removeItem: (k) => localStorage.removeItem('sztest:' + k)
+} : localStorage;
+
 const STORE_KEY = 'stundenzettel_v1';
 
 let state = loadState();
@@ -15,7 +25,7 @@ let selectedSite = null; // v32: gewählte Baustelle im Formular { key, id }
 
 function loadState() {
   try {
-    const raw = localStorage.getItem(STORE_KEY);
+    const raw = LS.getItem(STORE_KEY);
     if (raw) {
       const s = JSON.parse(raw);
       if (!s.archive) s.archive = []; // Migration für ältere gespeicherte Daten
@@ -28,7 +38,7 @@ function loadState() {
 }
 
 function saveState() {
-  try { localStorage.setItem(STORE_KEY, JSON.stringify(state)); } catch (e) { /* ignore */ }
+  try { LS.setItem(STORE_KEY, JSON.stringify(state)); } catch (e) { /* ignore */ }
   if (typeof scheduleAufmassStundenSync === 'function') scheduleAufmassStundenSync(); // v38
   try { if (cloud.user) { scheduleCloudBackup(); renderCloudBak(); } } catch (e) { /* beim Start evtl. noch nicht initialisiert */ } // v41
 }
@@ -259,227 +269,7 @@ function entryTimeLabel(e) {
   return base + (Array.isArray(e.extraTimes) ? e.extraTimes.map(t => ' + ' + extraTimeLabel(t)).join('') : '');
 }
 
-// ---------- Klartext-Erfassung (Freitext-Parser) ----------
-
-// Deutsche Zahlwörter 0–59, für den Fall, dass die Diktierfunktion Zeiten/Minuten
-// als Wort statt als Ziffer ausgibt (z. B. "fünfundvierzig" statt "45").
-const GER_NUM_WORDS = {
-  'null':0,'ein':1,'eine':1,'eins':1,'zwei':2,'drei':3,'vier':4,'fünf':5,'sechs':6,'sieben':7,'acht':8,'neun':9,
-  'zehn':10,'elf':11,'zwölf':12,'dreizehn':13,'vierzehn':14,'fünfzehn':15,'sechzehn':16,'siebzehn':17,'achtzehn':18,'neunzehn':19,
-  'zwanzig':20,'einundzwanzig':21,'zweiundzwanzig':22,'dreiundzwanzig':23,'vierundzwanzig':24,'fünfundzwanzig':25,
-  'sechsundzwanzig':26,'siebenundzwanzig':27,'achtundzwanzig':28,'neunundzwanzig':29,
-  'dreißig':30,'einunddreißig':31,'zweiunddreißig':32,'dreiunddreißig':33,'vierunddreißig':34,'fünfunddreißig':35,
-  'sechsunddreißig':36,'siebenunddreißig':37,'achtunddreißig':38,'neununddreißig':39,
-  'vierzig':40,'einundvierzig':41,'zweiundvierzig':42,'dreiundvierzig':43,'vierundvierzig':44,'fünfundvierzig':45,
-  'sechsundvierzig':46,'siebenundvierzig':47,'achtundvierzig':48,'neunundvierzig':49,
-  'fünfzig':50,'einundfünfzig':51,'zweiundfünfzig':52,'dreiundfünfzig':53,'vierundfünfzig':54,'fünfundfünfzig':55,
-  'sechsundfünfzig':56,'siebenundfünfzig':57,'achtundfünfzig':58,'neunundfünfzig':59
-};
-const NUMWORD_PATTERN = Object.keys(GER_NUM_WORDS).sort((a, b) => b.length - a.length).join('|');
-
-function numToken(str) {
-  if (str == null) return null;
-  const s = String(str).trim().toLowerCase();
-  if (/^\d+$/.test(s)) return parseInt(s, 10);
-  return Object.prototype.hasOwnProperty.call(GER_NUM_WORDS, s) ? GER_NUM_WORDS[s] : null;
-}
-
-function parseTimeExpr(str) {
-  if (!str) return null;
-  str = str.trim();
-  let m = str.match(/^(\d{1,2})[:.](\d{2})/);
-  if (m) return { h: +m[1], m: +m[2] };
-  m = str.match(new RegExp(`^(${NUMWORD_PATTERN}|\\d{1,2})\\s*uhr\\s*(${NUMWORD_PATTERN}|\\d{1,2})?`, 'i'));
-  if (m) {
-    const h = numToken(m[1]);
-    const mm = m[2] ? numToken(m[2]) : 0;
-    if (h != null) return { h, m: mm || 0 };
-  }
-  m = str.match(new RegExp(`^(${NUMWORD_PATTERN}|\\d{1,2})$`, 'i'));
-  if (m) {
-    const h = numToken(m[1]);
-    if (h != null) return { h, m: 0 };
-  }
-  return null;
-}
-
-function parseFreeText(rawText) {
-  const text = (rawText || '').trim();
-  const result = { date: null, timeMode: null, start: null, end: null, durationHours: null,
-    breakMinutes: null, customer: null, aufmass: null, aufmassNr: null, desc: '', recognized: [] };
-  if (!text) return result;
-
-  const removeRanges = [];
-
-  // Datum
-  let m = text.match(/\bvorgestern\b/i);
-  if (m) { result.date = todayISO(-2); removeRanges.push([m.index, m.index + m[0].length]); result.recognized.push('Datum: vorgestern'); }
-  else if ((m = text.match(/\bgestern\b/i))) { result.date = todayISO(-1); removeRanges.push([m.index, m.index + m[0].length]); result.recognized.push('Datum: gestern'); }
-  else if ((m = text.match(/\bheute\b/i))) { result.date = todayISO(0); removeRanges.push([m.index, m.index + m[0].length]); result.recognized.push('Datum: heute'); }
-  else if ((m = text.match(/\bam\s+(\d{1,2})\.(\d{1,2})\.(\d{4})?/i))) {
-    const day = m[1].padStart(2, '0'), month = m[2].padStart(2, '0');
-    const year = m[3] || String(new Date().getFullYear());
-    result.date = `${year}-${month}-${day}`;
-    removeRanges.push([m.index, m.index + m[0].length]);
-    result.recognized.push(`Datum: ${day}.${month}.${year}`);
-  }
-
-  // Zeitspanne "von X bis Y"
-  m = text.match(/\bvon\s+(.+?)\s+bis\s+(.+?)(?=\s+bei\b|\s+und\b|,|\.|$)/i);
-  if (m) {
-    const t1 = parseTimeExpr(m[1]);
-    const t2 = parseTimeExpr(m[2]);
-    if (t1 && t2) {
-      result.timeMode = 'range';
-      result.start = `${String(t1.h).padStart(2, '0')}:${String(t1.m).padStart(2, '0')}`;
-      result.end = `${String(t2.h).padStart(2, '0')}:${String(t2.m).padStart(2, '0')}`;
-      removeRanges.push([m.index, m.index + m[0].length]);
-      result.recognized.push(`Zeit: ${result.start}–${result.end}`);
-    }
-  }
-  if (!result.timeMode) {
-    // Feste Stundenzahl, z. B. "3 Stunden gearbeitet" (aber nicht "3 Stunden Pause")
-    m = text.match(new RegExp(`\\b(${NUMWORD_PATTERN}|\\d{1,2}(?:[.,]\\d+)?)\\s*stunden?\\b(?!\\s*pause)`, 'i'));
-    if (m) {
-      const raw = m[1].replace(',', '.');
-      const val = /^\d/.test(raw) ? parseFloat(raw) : numToken(raw);
-      if (val != null && val > 0) {
-        result.timeMode = 'duration';
-        result.durationHours = val;
-        removeRanges.push([m.index, m.index + m[0].length]);
-        result.recognized.push(`Dauer: ${formatHoursDE(val)} Std`);
-      }
-    }
-  }
-
-  // Pause
-  m = text.match(new RegExp(`(${NUMWORD_PATTERN}|\\d{1,3})\\s*(?:minuten|min)\\.?\\s*pause`, 'i'))
-    || text.match(new RegExp(`pause\\s*(?:von|:)?\\s*(${NUMWORD_PATTERN}|\\d{1,3})\\s*(?:minuten|min)`, 'i'));
-  if (m) {
-    const v = /^\d/.test(m[1]) ? parseInt(m[1], 10) : numToken(m[1]);
-    if (v != null) { result.breakMinutes = v; result.recognized.push(`Pause: ${v} Min`); }
-  } else if ((m = text.match(/eine\s+halbe\s+stunde\s+pause/i))) {
-    result.breakMinutes = 30; result.recognized.push('Pause: 30 Min');
-  } else if ((m = text.match(new RegExp(`(${NUMWORD_PATTERN}|\\d{1,2})\\s*stunden?\\s*pause`, 'i')))) {
-    const v = /^\d/.test(m[1]) ? parseInt(m[1], 10) : numToken(m[1]);
-    if (v != null) { result.breakMinutes = v * 60; result.recognized.push(`Pause: ${v * 60} Min`); }
-  }
-  if (result.breakMinutes != null) {
-    // Den ganzen Satz-/Teilsatz rund um "Pause" aus der späteren Beschreibung entfernen
-    // (z.B. "Dabei habe ich 45 Minuten Pause gemacht"), nicht nur die reine Zahl.
-    // Grenzen sind Satzzeichen ODER Kommas, damit bei Aufzählungen ("…, 30 Minuten Pause.")
-    // nicht versehentlich der ganze vorherige Satzteil mitgelöscht wird.
-    const sentenceMatch = text.match(/[^.!?,]*\bpause\b[^.!?,]*[.,!?]?/i);
-    if (sentenceMatch) removeRanges.push([sentenceMatch.index, sentenceMatch.index + sentenceMatch[0].length]);
-    else removeRanges.push([m.index, m.index + m[0].length]);
-  }
-
-  // Kunde
-  m = text.match(/\bbei\s+(?:der\s+|den\s+)?(?:familie|firma|kunden?)?\s*([^\n,]+?)(?=\s+(?:und|war|habe)\b|,|\.|$)/i);
-  if (m) {
-    let name = m[1].trim().replace(/^(familie|firma|kunden?)\s+/i, '');
-    let removeEnd = m.index + m[0].length;
-    // Beginnt der erkannte Text mit einem Kunden aus dem Kundenstamm, nur diesen nehmen –
-    // der Rest (z. B. "Steckdosen gesetzt") bleibt für die Arbeitsbeschreibung.
-    const known = Object.values(state.customers)
-      .filter(c => { const k = c.name.toLowerCase(), n = name.toLowerCase(); return n === k || n.startsWith(k + ' '); })
-      .sort((x, y) => y.name.length - x.name.length)[0];
-    if (known && known.name.length < name.length) {
-      const pos = text.toLowerCase().indexOf(known.name.toLowerCase(), m.index);
-      if (pos >= 0) { removeEnd = pos + known.name.length; name = known.name; }
-    }
-    if (name) {
-      result.customer = name;
-      removeRanges.push([m.index, removeEnd]);
-      result.recognized.push(`Kunde: ${name}`);
-    }
-  }
-
-  // Aufmaß (Sonderzeichen "ß" wird von \b in JS nicht als Wortzeichen erkannt,
-  // daher Grenzen manuell über Lookaround statt \b prüfen)
-  if (/(?<![a-zäöü])aufmaß(?![a-zäöü])/i.test(text)) {
-    result.aufmass = 'ja'; result.recognized.push('Aufmaß: Ja');
-    // Aufmaßnummer im Satz, z. B. "Aufmaß SB-26-003" (Diktat liefert evtl. "SB 26 003")
-    const nm = text.match(/aufmaß(?:nummer)?\s*(?:nr\.?|nummer)?\s*([A-Za-zÄÖÜäöü]{1,4})[-\s]?(\d{2})[-\s]?(\d{3})(?!\d)/i)
-      || text.match(/(?<![A-Za-z0-9])([A-Za-zÄÖÜäöü]{1,4})[-\s]?(\d{2})[-\s]?(\d{3})(?!\d)/);
-    if (nm) {
-      result.aufmassNr = `${nm[1].toUpperCase()}-${nm[2]}-${nm[3]}`;
-      removeRanges.push([nm.index, nm.index + nm[0].length]);
-      result.recognized.push(`Aufmaß-Nr.: ${result.aufmassNr}`);
-    }
-  }
-
-  // Rest als Arbeitsbeschreibung: erkannte Abschnitte herausschneiden, Reste aufräumen
-  removeRanges.sort((a, b) => b[0] - a[0]);
-  let desc = text;
-  removeRanges.forEach(([s, e]) => { desc = desc.slice(0, s) + ' ' + desc.slice(e); });
-  desc = desc
-    .replace(/\bich\s+war\b/gi, ' ')
-    .replace(/\bund\s+habe\b/gi, ' ')
-    .replace(/\bhabe\s+ich\b/gi, ' ')
-    .replace(/\bdabei\b/gi, ' ')
-    .replace(/^\s*und\b/i, '')
-    .replace(/\s{2,}/g, ' ')
-    .replace(/\s+([,.!?])/g, '$1')
-    .replace(/^[\s,.\-]+/, '')
-    .replace(/[\s,.\-]+$/, '')
-    .trim();
-  if (desc) desc = desc.charAt(0).toUpperCase() + desc.slice(1);
-  result.desc = desc;
-
-  return result;
-}
-
-function applyFreeTextResult(result) {
-  if (result.date) { $('f-date').value = result.date; dateTouched = result.date !== todayISO(); }
-  updateTimeDefaults();
-
-  if (result.timeMode === 'range') {
-    timeMode = 'range';
-    document.querySelectorAll('#timeModeSeg button').forEach(b => b.classList.toggle('active', b.dataset.mode === 'range'));
-    $('rangeFields').style.display = 'block';
-    $('durationFields').style.display = 'none';
-    setStartSliderHHMM(result.start);
-    setEndSliderHHMM(result.end);
-    startPinned = endPinned = true;
-    timeTouched = true;
-  } else if (result.timeMode === 'duration') {
-    timeMode = 'duration';
-    document.querySelectorAll('#timeModeSeg button').forEach(b => b.classList.toggle('active', b.dataset.mode === 'duration'));
-    $('rangeFields').style.display = 'none';
-    $('durationFields').style.display = 'block';
-    $('f-duration').value = result.durationHours;
-    startPinned = endPinned = true;
-    timeTouched = true;
-  }
-
-  if (result.breakMinutes != null) {
-    breakMinutes = result.breakMinutes;
-    $('f-break-custom').value = '';
-    let matched = false;
-    document.querySelectorAll('#breakBtns .qbtn').forEach(b => {
-      const isMatch = parseInt(b.dataset.break, 10) === breakMinutes;
-      b.classList.toggle('active', isMatch);
-      if (isMatch) matched = true;
-    });
-    if (!matched) $('f-break-custom').value = breakMinutes;
-  }
-
-  if (result.customer) {
-    $('f-customer').value = result.customer;
-    $('f-customer').dispatchEvent(new Event('input'));
-    hideSuggest();
-  }
-
-  if (result.desc) $('f-desc').value = result.desc;
-
-  if (result.aufmass) {
-    setAufmassUI(result.aufmass);
-    if (result.aufmassNr) setAufmassNr('f', result.aufmassNr);
-  }
-
-  updateComputedHint();
-}
+// v42: „Per Satz erfassen“ entfernt (zu ungenau, wurde nicht genutzt).
 
 // ---------- Formular-Logik ----------
 
@@ -791,18 +581,7 @@ function initForm() {
   $('f-duration').addEventListener('input', updateComputedHint);
 
   initCustomerField();
-
-  $('parseFreeTextBtn').addEventListener('click', () => {
-    const text = $('f-freetext').value.trim();
-    if (!text) { showToast('Bitte zuerst einen Satz eingeben oder diktieren.'); return; }
-    const result = parseFreeText(text);
-    applyFreeTextResult(result);
-    if (result.recognized.length) {
-      showToast('Erkannt: ' + result.recognized.join(' · ') + ' — bitte prüfen.');
-    } else {
-      showToast('Konnte nichts Eindeutiges erkennen — bitte Felder unten manuell ausfüllen.');
-    }
-  });
+  initTiles(); // v42
 
   $('saveEntryBtn').addEventListener('click', saveEntry);
   $('clearAllBtn').addEventListener('click', () => {
@@ -999,14 +778,33 @@ function readFormAsEntry(preview = false) {
   return entry;
 }
 
-function saveEntry() {
+async function saveEntry() {
+  // v42: offenes Kundenformular zuerst übernehmen; fehlende Pflichtangaben deutlich markieren
+  if (custFormOpen()) {
+    if (!(await applyCustForm())) { flagMissing(['tileCust'], 'Kunde noch nicht vollständig.'); return; }
+  } else if (custMode === 'search') {
+    const typed = $('f-customer').value.trim();
+    const known = typed ? state.customers[custKey(typed)] : null;
+    if (known) pickCustomer(known, true);
+  }
   const date = $('f-date').value;
   const customer = $('f-customer').value.trim();
   const desc = $('f-desc').value.trim();
 
+  const missing = [];
+  if (!customer || custMode !== 'done') {
+    $('custMissing').textContent = customer
+      ? `„${customer}“ ist noch nicht ausgewählt – bitte aus der Liste wählen oder als neuen Kunden anlegen.`
+      : 'Bitte zuerst einen Kunden auswählen oder anlegen.';
+    missing.push('tileCust');
+  }
+  if (!desc) missing.push('tileDesc');
+  if (missing.length) {
+    flagMissing(missing, missing.length === 2 ? 'Kunde und Arbeitsbeschreibung fehlen noch.'
+      : (missing[0] === 'tileDesc' ? 'Arbeitsbeschreibung fehlt – bitte eintragen.' : 'Bitte einen Kunden auswählen.'));
+    return;
+  }
   if (!date) { showToast('Bitte ein Datum wählen.'); return; }
-  if (!customer) { showToast('Bitte einen Kunden angeben.'); $('f-customer').focus(); return; }
-  if (!desc) { showToast('Bitte eine Arbeitsbeschreibung angeben.'); $('f-desc').focus(); return; }
   if (timeMode === 'range' && parseHM(getTP($('f-start-label'))) >= parseHM(getTP($('f-end-label')))) {
     showToast('„Von“ muss vor „Bis“ liegen.'); return;
   }
@@ -1025,22 +823,24 @@ function saveEntry() {
   showToast('Eintrag gespeichert.');
 
   resetEntryFormFields();
+  // v42d: für den nächsten Eintrag direkt ins Kundenfeld (Kachel 1 oben unter der Kopfzeile)
+  try { $('f-customer').focus({ preventScroll: true }); } catch (e) { $('f-customer').focus(); }
+  $('tileCust').scrollIntoView({ behavior: 'smooth', block: 'start' });
 }
 
 function resetEntryFormFields() {
   // Datum bleibt stehen (für weitere Einträge am selben Tag), alle anderen Felder werden geleert
-  $('f-freetext').value = '';
-  $('freetextBox').open = false;
   $('f-customer').value = '';
   $('f-customer-address').value = '';
   addrForKey = null;
   hideSuggest();
-  $('newCustomerBox').style.display = 'none';
+  clearCustForm();
   selectedSite = null;
   hideSiteForm();
-  renderSiteRow();
-  document.querySelector('label[for="f-customer-address"]').textContent = 'Adresse (Neukunde) — Straße/Ort, Telefon';
+  setCustMode('search');
   $('f-desc').value = '';
+  ['tileCust', 'tileDesc'].forEach(id => $(id).classList.remove('missing', 'shake'));
+  updateDescState();
 
   timeMode = 'range';
   document.querySelectorAll('#timeModeSeg button').forEach(b => b.classList.toggle('active', b.dataset.mode === 'range'));
@@ -2064,10 +1864,10 @@ let cloudBak = {
 };
 
 function cloudBakLocal() {
-  try { return JSON.parse(localStorage.getItem(CLOUDBAK_KEY) || '{}') || {}; } catch (e) { return {}; }
+  try { return JSON.parse(LS.getItem(CLOUDBAK_KEY) || '{}') || {}; } catch (e) { return {}; }
 }
 function cloudBakSaveLocal(x) {
-  try { localStorage.setItem(CLOUDBAK_KEY, JSON.stringify(x)); } catch (e) { /* ignore */ }
+  try { LS.setItem(CLOUDBAK_KEY, JSON.stringify(x)); } catch (e) { /* ignore */ }
 }
 
 function hashStr(str) { // cyrb53
@@ -2158,6 +1958,7 @@ async function checkCloudBackup() {
 }
 
 function scheduleCloudBackup(ms) {
+  if (IS_TEST) return; // v42: Testversion sichert nicht in die Cloud
   cloudBak.dirty = true;
   clearTimeout(cloudBak.timer);
   cloudBak.timer = setTimeout(() => { uploadCloudBackup(false); }, ms == null ? 4000 : ms);
@@ -2182,6 +1983,7 @@ function deleteSnapshotOps(batch, coll, id, parts) {
 }
 
 async function uploadCloudBackup(force, keepOld) {
+  if (IS_TEST) return;
   if (!cloud.user || !cloud.db) return;
   if (!cloudBak.checked) { checkCloudBackup(); return; }
   if (cloudBak.guard !== 'ok' && !force) { renderCloudBak(); return; }
@@ -2302,7 +2104,7 @@ async function keepDeviceState() {
 }
 
 // ---- Lokale Sicherungspunkte (IndexedDB, letzte 10) – Schutz vor Fehlbedienung ----
-const SNAP_DB = 'stundenzettel_snaps';
+const SNAP_DB = IS_TEST ? 'stundenzettel_test_snaps' : 'stundenzettel_snaps';
 const SNAP_MAX = 10;
 const SNAP_DAY_KEY = 'stundenzettel_snapday_v1';
 
@@ -2349,9 +2151,9 @@ function localSnapshot(reason) {
 function dailyLocalSnapshot() {
   const today = todayIso();
   let last = '';
-  try { last = localStorage.getItem(SNAP_DAY_KEY) || ''; } catch (e) { /* ignore */ }
+  try { last = LS.getItem(SNAP_DAY_KEY) || ''; } catch (e) { /* ignore */ }
   if (last === today) return;
-  try { localStorage.setItem(SNAP_DAY_KEY, today); } catch (e) { /* ignore */ }
+  try { LS.setItem(SNAP_DAY_KEY, today); } catch (e) { /* ignore */ }
   if (backupStats(backupPayload()).total > 0) localSnapshot('Tagesstand');
 }
 
@@ -2373,7 +2175,9 @@ function renderCloudBak() {
   if (!el) return;
   const btns = $('cloudBakBtns');
   let html = '', b = '';
-  if (!cloud.ready) {
+  if (IS_TEST) {
+    html = '<span class="status-warn"><svg class="ic" aria-hidden="true"><use href="#i-alert"/></svg><span>Testversion: Cloud-Sicherung ist ausgeschaltet. Die Testdaten bleiben nur auf diesem Gerät und berühren die echte App nicht.</span></span>';
+  } else if (!cloud.ready) {
     html = 'Automatische Cloud-Sicherung nicht verfügbar – bitte regelmäßig als Datei sichern.';
   } else if (!cloud.user) {
     html = `<span class="status-warn"><svg class="ic" aria-hidden="true"><use href="#i-alert"/></svg><span>Nicht angemeldet – deine Stunden werden noch nicht automatisch gesichert. Oben bei „Anmeldung &amp; Abgleich“ anmelden, dann sichert die App jede Änderung automatisch in der Cloud.</span></span>`;
@@ -2440,6 +2244,7 @@ function initCloudBak() {
 }
 
 function cloudBakOnAuth(user) {
+  if (IS_TEST) { renderCloudBak(); return; }
   clearTimeout(cloudBak.timer);
   cloudBak = { ...cloudBak, checked: false, checking: false, guard: 'ok', meta: null, index: null, running: false, dirty: false, denied: false, error: '', asked: false };
   if (user) checkCloudBackup();
@@ -2461,12 +2266,15 @@ async function forceAppUpdate() {
   showToast('Suche nach Updates …');
   try {
     if ('serviceWorker' in navigator) {
+      // v42: nur den eigenen Service Worker – Test- und echte App liegen auf derselben Domain
+      const base = new URL('./', location.href).href;
       const regs = await navigator.serviceWorker.getRegistrations();
-      await Promise.all(regs.map(reg => reg.unregister()));
+      await Promise.all(regs.filter(reg => reg.scope === base).map(reg => reg.unregister()));
     }
     if ('caches' in window) {
       const keys = await caches.keys();
-      await Promise.all(keys.map(k => caches.delete(k)));
+      const own = IS_TEST ? (k => k.startsWith('stundenzettel-test-')) : (k => /^stundenzettel-v\d/.test(k));
+      await Promise.all(keys.filter(own).map(k => caches.delete(k)));
     }
   } catch (e) { /* auch bei Fehler trotzdem neu laden */ }
   window.location.reload();
@@ -2527,12 +2335,13 @@ function scheduleAufmassStundenSync() {
 }
 
 async function syncAufmassStunden() {
+  if (IS_TEST) return; // v42
   if (!cloud.user || !cloud.db || aufmassPubRunning) return;
   aufmassPubRunning = true;
   try {
     const uidNow = cloud.user.uid;
     let pub = {};
-    try { pub = JSON.parse(localStorage.getItem(AUFMASS_PUB_KEY) || '{}'); } catch (e) { pub = {}; }
+    try { pub = JSON.parse(LS.getItem(AUFMASS_PUB_KEY) || '{}'); } catch (e) { pub = {}; }
     if (pub.uid !== uidNow) pub = { uid: uidNow, hashes: {} };
     const map = collectAufmassStunden();
     const mitarbeiter = (state.employeeName || '').trim();
@@ -2545,7 +2354,7 @@ async function syncAufmassStunden() {
       if (!eintraege.length && pub.hashes[nr] === undefined) continue;
       await coll.doc(encodeURIComponent(nr)).set({ nr, mitarbeiter, eintraege, del: !eintraege.length, t: Date.now() });
       if (eintraege.length) pub.hashes[nr] = hash; else delete pub.hashes[nr];
-      try { localStorage.setItem(AUFMASS_PUB_KEY, JSON.stringify(pub)); } catch (e) { /* ignore */ }
+      try { LS.setItem(AUFMASS_PUB_KEY, JSON.stringify(pub)); } catch (e) { /* ignore */ }
     }
   } catch (err) {
     console.warn('Aufmaß-Stunden konnten nicht übertragen werden', err);
@@ -2556,7 +2365,7 @@ async function syncAufmassStunden() {
 
 // Legt einen Kunden an bzw. ergänzt seine Adresse. Eine vorhandene Adresse wird nie durch
 // eine leere überschrieben. Gibt true zurück, wenn sich etwas geändert hat.
-function upsertCustomer(name, address) {
+function upsertCustomer(name, address, extra) {
   name = (name || '').trim();
   if (!name) return false;
   address = (address || '').trim();
@@ -2565,10 +2374,13 @@ function upsertCustomer(name, address) {
   let changed = false;
   if (!cur) {
     state.customers[key] = { name, address, t: Date.now() };
+    if (extra && extra.person) state.customers[key].person = extra.person; // v42
+    if (extra && extra.adr && address) state.customers[key].adr = extra.adr;
     if (state.customerDeleted) delete state.customerDeleted[key];
     changed = true;
   } else if (address && address !== cur.address) {
     cur.address = address;
+    if (extra && extra.adr) cur.adr = extra.adr; else delete cur.adr; // v42
     delete cur.addrCleared;
     cur.t = Date.now();
     changed = true;
@@ -2607,15 +2419,226 @@ function customerMatches(q) {
   return starts.sort(byName).concat(contains.sort(byName)).slice(0, 8);
 }
 
-const ADDR_LABEL_NEW = 'Adresse (Neukunde) — Straße/Ort, Telefon';
+// ---- v42: Kunden-Kachel ----
+// Ablauf: Kunde suchen → vorhandenen wählen (Kachel klappt zu, nur Name + Adresse sichtbar)
+// oder „als neuen Kunden anlegen“ → Pflicht: Nachname + Vorname bzw. Firmenbezeichnung,
+// Adresse in festen Feldern (Straße, Nr., PLZ, Ort, Telefon). Hat ein gewählter Kunde noch
+// keine Adresse, öffnen sich die Adressfelder. Im Kundenstamm bleiben „name“ und „address“
+// (Text) wie bisher – dadurch funktionieren PDF, Aufmaß-App und ältere App-Versionen unverändert.
+// Zusätzlich gespeichert: person { art, nachname, vorname, firma } und adr { strasse, hausnr, plz, ort, tel }.
 
+let custMode = 'search'; // 'search' | 'new' | 'edit' | 'done'  (v42b: 'edit' = Name + Adresse eines vorhandenen Kunden)
+let cfKind = 'privat';
+const CF_FIELDS = { nachname: 'c-nachname', vorname: 'c-vorname', firma: 'c-firma', strasse: 'c-strasse', hausnr: 'c-nr', plz: 'c-plz', ort: 'c-ort', tel: 'c-tel' };
+
+function composeCustName(p) {
+  if (!p) return '';
+  if (p.art === 'firma') return (p.firma || '').trim();
+  return [(p.nachname || '').trim(), (p.vorname || '').trim()].filter(Boolean).join(', ');
+}
+function composeAddress(a) {
+  if (!a) return '';
+  const t = (x) => (x || '').trim();
+  const l1 = [t(a.strasse), t(a.hausnr)].filter(Boolean).join(' ');
+  const l2 = [t(a.plz), t(a.ort)].filter(Boolean).join(' ');
+  let s = [l1, l2].filter(Boolean).join(', ');
+  if (t(a.tel)) s += (s ? ', ' : '') + 'Tel. ' + t(a.tel);
+  return s;
+}
+// Alte Freitext-Adressen („Hauptstraße 1, 49832 Freren, Tel. …“) in Felder zerlegen (bestmöglich)
+function parseAddress(str) {
+  const out = { strasse: '', hausnr: '', plz: '', ort: '', tel: '' };
+  let s = (str || '').trim();
+  if (!s) return out;
+  const tm = s.match(/,?\s*(?:Tel\.?|Telefon|Mobil|Handy)\s*[:.]?\s*(.*)$/i);
+  if (tm) { out.tel = tm[1].trim(); s = s.slice(0, tm.index).trim(); }
+  const pm = s.match(/(?:^|,\s*|\s)(\d{5})\s+([^,]+?)\s*$/);
+  if (pm) {
+    out.plz = pm[1]; out.ort = pm[2].trim();
+    s = s.slice(0, pm.index).replace(/,\s*$/, '').trim();
+  } else {
+    const parts = s.split(',').map(x => x.trim()).filter(Boolean);
+    if (parts.length >= 2) { out.ort = parts.pop(); s = parts.join(', '); }
+    else if (parts.length === 1 && !/\d/.test(parts[0])) { out.ort = parts[0]; s = ''; }
+  }
+  const sm = s.match(/^(.*?)\s+(\d+\s*[a-zA-Z]?(?:\s*[-/]\s*\d+\s*[a-zA-Z]?)?)$/);
+  if (sm) { out.strasse = sm[1].trim(); out.hausnr = sm[2].replace(/\s+/g, ''); }
+  else out.strasse = s;
+  return out;
+}
+function custAdr(c) {
+  if (c && c.adr && composeAddress(c.adr) === (c.address || '')) return { ...parseAddress(''), ...c.adr };
+  return parseAddress(c && c.address);
+}
+// Eingetippten Suchtext als Vorbelegung für einen neuen Kunden deuten
+function guessPerson(text) {
+  const t = (text || '').trim();
+  const empty = { art: 'privat', nachname: '', vorname: '', firma: '' };
+  if (!t) return empty;
+  if (/\b(gmbh|mbh|kg|ag|ug|ohg|gbr|e\.?\s?k\.?|e\.?\s?v\.?|firma|elektro|bau\w*|landwirtschaft|hof|gemeinde|stadt|schule|kirche|praxis|autohaus|tischlerei|bäckerei|metzgerei|zimmerei|sanitär|heizung|gaststätte|hotel|kindergarten|kita)\b/i.test(t)) {
+    return { ...empty, art: 'firma', firma: t };
+  }
+  if (t.includes(',')) { const [n, ...v] = t.split(','); return { ...empty, nachname: n.trim(), vorname: v.join(',').trim() }; }
+  return { ...empty, nachname: t };
+}
+
+function setCfKind(k) {
+  cfKind = k === 'firma' ? 'firma' : 'privat';
+  document.querySelectorAll('#cfKind button').forEach(b => b.classList.toggle('active', b.dataset.kind === cfKind));
+  $('cfPrivat').style.display = cfKind === 'privat' ? '' : 'none';
+  $('cfFirma').style.display = cfKind === 'firma' ? 'block' : 'none';
+}
+function fillCustForm(person, adr) {
+  person = person || {}; adr = adr || {};
+  setCfKind(person.art);
+  $('c-nachname').value = person.nachname || '';
+  $('c-vorname').value = person.vorname || '';
+  $('c-firma').value = person.firma || '';
+  $('c-strasse').value = adr.strasse || '';
+  $('c-nr').value = adr.hausnr || '';
+  $('c-plz').value = adr.plz || '';
+  $('c-ort').value = adr.ort || '';
+  $('c-tel').value = adr.tel || '';
+  Object.values(CF_FIELDS).forEach(id => $(id).classList.remove('field-err'));
+}
+function clearCustForm() { fillCustForm({ art: 'privat' }, {}); }
+function readCustForm() {
+  const v = (id) => $(id).value.trim();
+  return {
+    person: { art: cfKind, nachname: cfKind === 'privat' ? v('c-nachname') : '', vorname: cfKind === 'privat' ? v('c-vorname') : '', firma: cfKind === 'firma' ? v('c-firma') : '' },
+    adr: { strasse: v('c-strasse'), hausnr: v('c-nr'), plz: v('c-plz'), ort: v('c-ort'), tel: v('c-tel') }
+  };
+}
+
+function custFormOpen() { return custMode === 'new' || custMode === 'edit'; }
+function setCustMode(mode) {
+  if (mode === 'addr') mode = 'edit';
+  custMode = mode;
+  const tile = $('tileCust');
+  const done = mode === 'done';
+  const form = custFormOpen();
+  const noAddr = !$('f-customer-address').value.trim();
+  $('custSummary').style.display = done ? 'block' : 'none';
+  $('custForm').style.display = form ? 'block' : 'none';
+  $('cfAddrTitle').style.display = '';
+  $('cfTitle').textContent = mode === 'new' ? 'Neuer Kunde' : (noAddr ? 'Adresse fehlt noch – bitte ergänzen' : 'Kunde bearbeiten');
+  $('cfApply').textContent = mode === 'new' ? 'Kunde anlegen' : 'Speichern';
+  $('cfNameHint').style.display = mode === 'edit' && !isAdmin() ? 'block' : 'none';
+  tile.classList.toggle('collapsed', done);
+  tile.classList.toggle('done', done);
+  const st = $('custState');
+  st.className = 'tile-state' + (done ? ' ok' : '');
+  st.textContent = done ? '✓ ausgewählt' : '';
+  if (done) { tile.classList.remove('missing'); renderCustSummary(); }
+  renderSiteRow();
+  updateSaveCheck();
+}
+function renderCustSummary() {
+  const a = $('f-customer-address').value.trim();
+  $('csAddr').textContent = a || 'Keine Adresse hinterlegt – antippen zum Ergänzen';
+  $('csAddr').classList.toggle('miss', !a);
+}
+
+// Wird u. a. nach jedem Abgleich des Kundenstamms aufgerufen
 function updateAddressLabel() {
+  if (custMode !== 'done') return;
   const name = $('f-customer').value.trim();
-  const known = name ? state.customers[custKey(name)] : null;
-  const lbl = document.querySelector('label[for="f-customer-address"]');
-  if (!known) lbl.textContent = ADDR_LABEL_NEW;
-  else if (known.address) lbl.textContent = 'Adresse (aus Kundenstamm – bei Bedarf ergänzen/ändern)';
-  else lbl.textContent = 'Adresse fehlt im Kundenstamm noch – hier eintragen, wird übernommen';
+  const c = name ? state.customers[custKey(name)] : null;
+  if (c && c.address && !$('f-customer-address').value.trim()) $('f-customer-address').value = c.address;
+  renderCustSummary();
+}
+
+function personFor(c) {
+  if (c && c.person && composeCustName(c.person) === c.name) return c.person;
+  return guessPerson(c ? c.name : '');
+}
+// Vorhandenen Kunden bearbeiten (Name + Adresse); fehlt die Adresse, startet der Cursor dort
+function openEditForm(c, focus) {
+  fillCustForm(personFor(c), custAdr(c));
+  setCustMode('edit');
+  if (focus) setTimeout(() => $(c && c.address ? 'c-nachname' : 'c-strasse').focus(), 50);
+}
+function openAddrForm(c, focus) { openEditForm(c, focus); }
+function openNewForm(text) {
+  fillCustForm(guessPerson(text), {});
+  $('f-customer-address').value = '';
+  addrForKey = null;
+  setCustMode('new');
+  hideSuggest();
+  const p = guessPerson(text);
+  setTimeout(() => $(p.art === 'firma' ? 'c-strasse' : (p.nachname ? 'c-vorname' : 'c-nachname')).focus(), 50);
+}
+
+// Übernimmt das offene Formular (neuer Kunde bzw. Adresse). false = Pflichtangaben fehlen.
+async function applyCustForm() {
+  Object.values(CF_FIELDS).forEach(id => $(id).classList.remove('field-err'));
+  const { person, adr } = readCustForm();
+  const errs = [];
+  if (custMode === 'new') {
+    if (person.art === 'firma') { if (!person.firma) errs.push('c-firma'); }
+    else if (!person.nachname) errs.push('c-nachname'); // v42c: Vorname freiwillig (nicht immer bekannt)
+  } else if (custMode === 'edit') {
+    // Bestandskunden: Vorname optional (ältere Einträge haben oft nur den Nachnamen)
+    if (person.art === 'firma' ? !person.firma : !person.nachname) errs.push(person.art === 'firma' ? 'c-firma' : 'c-nachname');
+  }
+  if (adr.plz && !/^\d{5}$/.test(adr.plz)) errs.push('c-plz');
+  if (errs.length) {
+    errs.forEach(id => $(id).classList.add('field-err'));
+    showToast(errs.includes('c-plz') && errs.length === 1 ? 'Die PLZ muss 5 Ziffern haben.'
+      : (person.art === 'firma' ? 'Bitte die Firmenbezeichnung eintragen.' : 'Bitte den Nachnamen eintragen.'));
+    $(errs[0]).focus();
+    return false;
+  }
+  const address = composeAddress(adr);
+  if (custMode === 'new') {
+    const name = composeCustName(person);
+    const key = custKey(name);
+    const exists = !!state.customers[key];
+    if (exists) upsertCustomer(name, address, { adr });
+    else upsertCustomer(name, address, { person, adr });
+    const c = state.customers[key];
+    $('f-customer').value = c ? c.name : name;
+    $('f-customer-address').value = (c && c.address) || address;
+    addrForKey = key;
+    selectedSite = null;
+    setCustMode('done');
+    showToast(exists ? `„${name}“ gab es schon im Kundenstamm – ausgewählt.` : `„${name}“ angelegt${cloud.user && !IS_TEST ? ' – für alle Kollegen sichtbar' : ''}.`);
+  } else if (custMode === 'edit') {
+    const oldName = $('f-customer').value.trim();
+    const oldKey = custKey(oldName);
+    const newName = composeCustName(person);
+    const newKey = custKey(newName);
+    if (!state.customers[oldKey]) upsertCustomer(oldName, $('f-customer-address').value);
+    // v42e: Namen ändern / zusammenführen nur als Administrator (wie im Kundenstamm); Adresse dürfen alle
+    if (newName !== oldName && !isAdmin()) {
+      if (!(await requireAdmin())) {
+        showToast('Name nicht geändert – das darf nur der Administrator. Die Adresse kannst du ohne Passwort ändern.', 5000);
+        return false;
+      }
+    }
+    if (newKey !== oldKey && state.customers[newKey] &&
+        !confirm(`„${state.customers[newKey].name}“ gibt es schon im Kundenstamm.\nBeide Kunden zusammenführen?`)) return false;
+    const c0 = state.customers[oldKey];
+    const changedName = newName !== oldName;
+    const changedAddr = !!address && address !== (c0.address || '');
+    if (changedName) renameCustomer(oldKey, newName, address); // passt auch offene Einträge an
+    else if (changedAddr) upsertCustomer(oldName, address, { adr });
+    const c = state.customers[newKey];
+    if (c) {
+      if (composeCustName(person) === c.name) c.person = person;
+      if (address && c.address === address) c.adr = adr;
+      saveState(); cloudPushCustomer(newKey);
+    }
+    $('f-customer').value = c ? c.name : newName;
+    $('f-customer-address').value = (c && c.address) || address;
+    addrForKey = newKey;
+    if (selectedSite && selectedSite.key !== newKey) selectedSite = null;
+    setCustMode('done');
+    if (changedName || changedAddr) showToast('Kunde im Kundenstamm geändert.');
+  }
+  if (aufmass === 'ja') refreshAufmassPicker('f', $('f-customer').value);
+  scheduleDraftSave();
+  return true;
 }
 
 function hideSuggest() {
@@ -2627,54 +2650,38 @@ function hideSuggest() {
 function renderSuggest() {
   const box = $('customerSuggest');
   const q = $('f-customer').value.trim();
-  if (!q) { hideSuggest(); return; }
+  if (!q || custMode !== 'search') { hideSuggest(); return; }
   const matches = customerMatches(q);
   const exact = state.customers[custKey(q)];
-  if (exact && matches.length <= 1 && !activeSites(exact).length) { hideSuggest(); return; }
   const items = withSiteSuggestions(q, matches);
   suggestItems = items;
   let html = items.map((it, i) => suggestItemHtml(it, i)).join('');
-  if (!exact) html += `<div class="suggest-item s-new" data-new="1"><svg class="ic" aria-hidden="true"><use href="#i-plus"/></svg>„${escapeHtml(q)}“ als neuen Kunden übernehmen</div>`;
+  if (!exact) html += `<div class="suggest-item s-new" data-new="1"><svg class="ic" aria-hidden="true"><use href="#i-plus"/></svg>„${escapeHtml(q)}“ als neuen Kunden anlegen</div>`;
   box.innerHTML = html;
   box.classList.add('show');
 }
 
-function pickCustomer(c) {
+// quiet = ohne Adress-Abfrage zuklappen (z. B. beim Speichern oder Umbenennen)
+function pickCustomer(c, quiet) {
   if (!c) return;
   $('f-customer').value = c.name;
   $('f-customer-address').value = c.address || '';
   addrForKey = custKey(c.name);
-  $('newCustomerBox').style.display = 'block';
   hideSuggest();
-  updateAddressLabel();
   if (!selectedSite || selectedSite.key !== custKey(c.name)) selectedSite = null;
-  renderSiteRow();
+  if (c.address || quiet) setCustMode('done');
+  else openAddrForm(c, true);
   if (aufmass === 'ja') refreshAufmassPicker('f', c.name);
 }
 
 function onCustomerInput() {
+  nearToken++; clearTimeout(nearHideTimer); // v42b: laufende Standortsuche abbrechen
   const name = $('f-customer').value.trim();
-  if (!name) {
-    $('newCustomerBox').style.display = 'none';
-    hideSuggest();
-    if (aufmass === 'ja') refreshAufmassPicker('f', '');
-    return;
-  }
-  $('newCustomerBox').style.display = 'block';
-  const key = custKey(name);
-  const known = state.customers[key];
-  const addrEl = $('f-customer-address');
-  if (selectedSite && selectedSite.key !== key) selectedSite = null;
-  renderSiteRow();
-  if (known) {
-    // Adresse des gewählten Kunden übernehmen – außer sie wurde gerade für genau diesen Kunden eingetippt
-    if (addrForKey !== key) { addrEl.value = known.address || ''; addrForKey = key; }
-  } else if (addrForKey && state.customers[addrForKey]) {
-    // Feld enthält noch die Adresse eines anderen (bekannten) Kunden → leeren
-    addrEl.value = '';
-    addrForKey = null;
-  }
-  updateAddressLabel();
+  $('f-customer-address').value = '';
+  addrForKey = null;
+  if (selectedSite && selectedSite.key !== custKey(name)) selectedSite = null;
+  if (custMode !== 'search') setCustMode('search'); else updateSaveCheck();
+  $('tileCust').classList.remove('missing');
   renderSuggest();
   if (aufmass === 'ja') refreshAufmassPicker('f', name);
 }
@@ -2683,36 +2690,77 @@ function initCustomerField() {
   const inp = $('f-customer');
   inp.addEventListener('input', onCustomerInput);
   inp.addEventListener('focus', renderSuggest);
-  inp.addEventListener('blur', () => setTimeout(hideSuggest, 250));
+  inp.addEventListener('blur', () => setTimeout(() => {
+    if (document.activeElement === inp) return;
+    hideSuggest();
+    // Name exakt wie im Kundenstamm eingetippt, aber nicht angetippt → trotzdem übernehmen
+    const known = custMode === 'search' && inp.value.trim() ? state.customers[custKey(inp.value)] : null;
+    if (known) pickCustomer(known);
+  }, 250));
   const box = $('customerSuggest');
   box.addEventListener('mousedown', (e) => e.preventDefault()); // Fokus im Feld lassen
   box.addEventListener('click', (e) => {
     const it = e.target.closest('.suggest-item');
     if (!it) return;
-    if (it.dataset.new) {
-      const name = inp.value.trim();
-      upsertCustomer(name, $('f-customer-address').value);
-      hideSuggest();
-      updateAddressLabel();
-      showToast(`„${name}“ zum Kundenstamm hinzugefügt – Adresse bitte unten eintragen.`);
-      $('f-customer-address').focus();
-    } else {
-      pickSuggestion(suggestItems[parseInt(it.dataset.i, 10)]);
-    }
+    if (it.dataset.new) openNewForm(inp.value);
+    else pickSuggestion(suggestItems[parseInt(it.dataset.i, 10)]);
   });
-  const addr = $('f-customer-address');
-  addr.addEventListener('input', () => { addrForKey = custKey(inp.value) || null; });
-  // Adresse nachträglich zu einem schon bekannten Kunden eingetragen → in den Stamm übernehmen
-  addr.addEventListener('change', () => {
-    const name = inp.value.trim();
-    const known = name ? state.customers[custKey(name)] : null;
-    const a = addr.value.trim();
-    if (known && a && a !== known.address) {
-      upsertCustomer(name, a);
-      updateAddressLabel();
-      showToast('Adresse im Kundenstamm ergänzt.');
-    }
+  $('cfKind').addEventListener('click', (e) => {
+    const b = e.target.closest('button[data-kind]');
+    if (!b || b.dataset.kind === cfKind) return;
+    // Eingetipptes mitnehmen: Privat „Nachname, Vorname“ ↔ Firma
+    if (b.dataset.kind === 'firma' && !$('c-firma').value.trim()) $('c-firma').value = composeCustName({ art: 'privat', nachname: $('c-nachname').value, vorname: $('c-vorname').value }).replace(', ', ' ');
+    if (b.dataset.kind === 'privat' && !$('c-nachname').value.trim()) $('c-nachname').value = $('c-firma').value.trim();
+    setCfKind(b.dataset.kind);
+    scheduleDraftSave();
   });
+  Object.values(CF_FIELDS).forEach(id => $(id).addEventListener('input', () => $(id).classList.remove('field-err')));
+  $('cfApply').addEventListener('click', applyCustForm);
+  $('cfCancel').addEventListener('click', () => {
+    if (custMode === 'edit') { setCustMode('done'); return; }
+    clearCustForm();
+    setCustMode('search');
+    inp.focus();
+  });
+  $('custEditBtn').addEventListener('click', () => {
+    const name = $('f-customer').value.trim();
+    openEditForm(state.customers[custKey(name)] || { name, address: $('f-customer-address').value }, true);
+  });
+}
+
+// ---- v42: Pflichtangaben sichtbar machen ----
+function updateDescState() {
+  const filled = !!$('f-desc').value.trim();
+  $('tileDesc').classList.toggle('done', filled);
+  if (filled) $('tileDesc').classList.remove('missing');
+  const st = $('descState');
+  st.className = 'tile-state ' + (filled ? 'ok' : 'req');
+  st.textContent = filled ? '✓ eingetragen' : 'Pflichtfeld';
+  updateSaveCheck();
+}
+function updateSaveCheck() {
+  const el = $('saveCheck');
+  if (!el) return;
+  const open = [];
+  if (custMode !== 'done') open.push('Kunde');
+  if (!$('f-desc').value.trim()) open.push('Arbeitsbeschreibung');
+  el.innerHTML = open.length ? `Noch offen: <span class="miss">${open.join(' · ')}</span>` : '';
+}
+function flagMissing(tileIds, msg) {
+  tileIds.forEach(id => {
+    const t = $(id);
+    t.classList.add('missing');
+    t.classList.remove('shake'); void t.offsetWidth; t.classList.add('shake');
+  });
+  const first = $(tileIds[0]);
+  first.scrollIntoView({ behavior: 'smooth', block: 'center' });
+  if (tileIds[0] === 'tileDesc') setTimeout(() => $('f-desc').focus({ preventScroll: true }), 350);
+  showToast(msg, 4000);
+}
+function initTiles() {
+  $('f-desc').addEventListener('input', updateDescState);
+  setCustMode(custMode);
+  updateDescState();
 }
 
 // ----- Kundenstamm-Ansicht -----
@@ -2767,7 +2815,8 @@ function renameCustomer(oldKey, newName, address) {
   const oldName = c.name;
   if (newKey === oldKey) {
     c.name = newName;
-    if (address) c.address = address;
+    if (address && address !== c.address) { c.address = address; delete c.adr; } // v42
+    if (c.person && composeCustName(c.person) !== newName) delete c.person;
     c.t = Date.now();
   } else {
     const target = state.customers[newKey];
@@ -2796,10 +2845,7 @@ function renameCustomer(oldKey, newName, address) {
   cloudPushCustomer(newKey);
   if (newKey !== oldKey) cloudPushCustomer(oldKey, true);
   if ($('f-customer') && custKey($('f-customer').value) === oldKey) {
-    $('f-customer').value = state.customers[newKey].name;
-    addrForKey = null;
-    onCustomerInput();
-    hideSuggest();
+    pickCustomer(state.customers[newKey], true); // v42
   }
   return { ok: true, moved, oldName, merged: newKey !== oldKey && !!state.customers[newKey] };
 }
@@ -3035,7 +3081,7 @@ async function loadAufmassNummern(force) {
     cloud.aufmass = liste;
     cloud.aufmassLoadedAt = Date.now();
     cloud.aufmassError = null;
-    try { localStorage.setItem(AUFMASS_CACHE_KEY, JSON.stringify({ t: Date.now(), list: liste })); } catch (e) { /* ignore */ }
+    try { LS.setItem(AUFMASS_CACHE_KEY, JSON.stringify({ t: Date.now(), list: liste })); } catch (e) { /* ignore */ }
   } catch (err) {
     cloud.aufmassError = err;
   } finally {
@@ -3047,7 +3093,7 @@ async function loadAufmassNummern(force) {
 
 function loadAufmassCache() {
   try {
-    const x = JSON.parse(localStorage.getItem(AUFMASS_CACHE_KEY) || 'null');
+    const x = JSON.parse(LS.getItem(AUFMASS_CACHE_KEY) || 'null');
     if (x && Array.isArray(x.list)) cloud.aufmass = x.list;
   } catch (e) { /* ignore */ }
 }
@@ -3087,7 +3133,7 @@ function onAuthChanged(user) {
     stopCustomerSync();
     cloud.aufmass = [];
     cloud.aufmassLoadedAt = 0;
-    try { localStorage.removeItem(AUFMASS_CACHE_KEY); } catch (e) { /* ignore */ }
+    try { LS.removeItem(AUFMASS_CACHE_KEY); } catch (e) { /* ignore */ }
     refreshAllAufmassPickers();
   }
   cloudBakOnAuth(user); // v41
@@ -3112,6 +3158,7 @@ function customerDocRef(key) {
 }
 
 function cloudPushCustomer(key, deleted) {
+  if (IS_TEST) return; // v42: Testversion liest den Kundenstamm nur
   if (!cloud.user || !cloud.db) return;
   const by = cloud.user.email || cloud.user.uid;
   if (deleted) {
@@ -3125,7 +3172,10 @@ function cloudPushCustomer(key, deleted) {
   if (!c.t) { c.t = Date.now(); saveState(); }
   const addrCleared = c.address ? 0 : (c.addrCleared || 0);
   cloud.remote[key] = { address: c.address || '', del: false, t: c.t, name: c.name, addrCleared };
-  customerDocRef(key).set({ key, name: c.name, address: c.address || '', addrCleared, sites: Array.isArray(c.sites) ? c.sites : [], t: c.t, by, del: false }, { merge: true }).catch(cloudError);
+  const struct = {}; // v42: strukturierte Felder (Nachname/Vorname/Firma, Straße/Nr/PLZ/Ort) zusätzlich
+  if (c.person) struct.person = c.person;
+  if (c.adr) struct.adr = c.adr;
+  customerDocRef(key).set({ key, name: c.name, address: c.address || '', addrCleared, sites: Array.isArray(c.sites) ? c.sites : [], t: c.t, by, del: false, ...struct }, { merge: true }).catch(cloudError);
 }
 
 function startCustomerSync() {
@@ -3162,6 +3212,11 @@ function startCustomerSync() {
       const rec = { name: x.name, address: x.address || (x.addrCleared ? '' : (cur && cur.address) || ''), t: x.t || 0 };
       if (!x.address && x.addrCleared) rec.addrCleared = x.addrCleared;
       if (Array.isArray(x.sites)) rec.sites = x.sites; else if (cur && Array.isArray(cur.sites)) rec.sites = cur.sites;
+      // v42: strukturierte Felder mitnehmen (nur gültig, solange sie zum Namen/zur Adresse passen)
+      const person = x.person || (cur && cur.person);
+      if (person && composeCustName(person) === rec.name) rec.person = person;
+      const adr = x.adr || (cur && cur.adr);
+      if (adr && rec.address && composeAddress(adr) === rec.address) rec.adr = adr;
       if (!cur || cur.name !== rec.name || cur.address !== rec.address || !sameSites(cur.sites, rec.sites)) { state.customers[key] = rec; changed = true; }
     });
     if (changed) { saveState(); refreshCustomerList(); updateAddressLabelSafe(); }
@@ -3186,6 +3241,7 @@ function updateAddressLabelSafe() {
 
 // Lädt lokal vorhandene Kunden hoch, die in der Cloud fehlen (oder dort noch keine Adresse haben).
 function pushLocalCustomers() {
+  if (IS_TEST) return;
   if (!cloud.user || !cloud.db || !cloud.syncedOnce) return;
   const by = cloud.user.email || cloud.user.uid;
   const ops = [];
@@ -3358,13 +3414,23 @@ function formatOsmAddress(a) {
   return [line1, line2].filter(Boolean).join(', ');
 }
 
+function osmParts(a) { // v42: für die Felder Straße / Nr. / PLZ / Ort
+  a = a || {};
+  return {
+    strasse: a.road || a.pedestrian || a.footway || a.path || a.farmyard || a.street || a.hamlet || '',
+    hausnr: a.house_number || a.housenumber || '',
+    plz: a.postcode || '',
+    ort: a.village || a.town || a.city || a.hamlet || a.suburb || a.municipality || a.locality || a.district || ''
+  };
+}
+
 async function reverseGeocode(lat, lon) {
   try {
     const r = await fetch(`https://nominatim.openstreetmap.org/reverse?format=jsonv2&lat=${lat}&lon=${lon}&zoom=18&addressdetails=1&accept-language=de`, { headers: { 'Accept': 'application/json' } });
     if (r.ok) {
       const j = await r.json();
       const txt = formatOsmAddress(j.address);
-      if (txt) return { text: txt, exact: !!(j.address && j.address.house_number) };
+      if (txt) return { text: txt, exact: !!(j.address && j.address.house_number), parts: osmParts(j.address) };
     }
   } catch (e) { /* Reserve versuchen */ }
   const r2 = await fetch(`https://photon.komoot.io/reverse?lat=${lat}&lon=${lon}&lang=de&limit=1`);
@@ -3373,7 +3439,7 @@ async function reverseGeocode(lat, lon) {
   const pr = j2 && j2.features && j2.features[0] && j2.features[0].properties;
   const txt2 = formatOsmAddress(pr);
   if (!txt2) throw new Error('geocode');
-  return { text: txt2, exact: !!(pr && pr.housenumber) };
+  return { text: txt2, exact: !!(pr && pr.housenumber), parts: osmParts(pr) };
 }
 
 function getPosition() {
@@ -3385,7 +3451,8 @@ function getPosition() {
 
 async function fillAddressFromLocation(btn) {
   const target = document.getElementById(btn.dataset.locTarget);
-  if (!target || btn.disabled) return;
+  const fieldsPre = btn.dataset.locFields; // v42: strukturierte Adressfelder (c-strasse, c-nr, c-plz, c-ort)
+  if ((!target && !fieldsPre) || btn.disabled) return;
   const label = btn.innerHTML;
   btn.disabled = true;
   btn.classList.add('busy');
@@ -3395,6 +3462,15 @@ async function fillAddressFromLocation(btn) {
     btn.lastChild.textContent = 'Adresse wird gesucht …';
     const acc = Math.round(pos.coords.accuracy || 0);
     const res = await reverseGeocode(pos.coords.latitude.toFixed(6), pos.coords.longitude.toFixed(6));
+    if (fieldsPre) {
+      const ids = { strasse: 'c-strasse', hausnr: 'c-nr', plz: 'c-plz', ort: 'c-ort' };
+      const had = Object.values(ids).some(id => $(id).value.trim());
+      if (had && !confirm(`Gefundene Adresse:\n${res.text}\n\nEingetragene Adresse ersetzen?`)) return;
+      Object.entries(ids).forEach(([k, id]) => { $(id).value = (res.parts && res.parts[k]) || ''; $(id).classList.remove('field-err'); });
+      scheduleDraftSave();
+      showToast(acc > 100 ? `Standort ungenau (±${acc} m) – Adresse bitte genau prüfen.` : (!res.exact ? 'Keine Hausnummer gefunden – bitte ergänzen.' : `Adresse aus Standort (±${acc} m) – bitte prüfen.`), 4500);
+      return;
+    }
     const cur = target.value.trim();
     const tel = (cur.match(/,?\s*(Tel\.?\s*[:.]?\s*.*)$/i) || [])[1];
     const curAddr = tel ? cur.slice(0, cur.length - (cur.match(/,?\s*(Tel\.?\s*[:.]?\s*.*)$/i) || [''])[0].length).trim() : cur;
@@ -3431,8 +3507,8 @@ document.addEventListener('click', (ev) => {
 // zu welcher Adresse gehören (reiner Zwischenspeicher, aus der Adresse berechnet, nicht vom GPS).
 const GEOCACHE_KEY = 'stundenzettel_geocache_v1';
 const GEO_DEFAULT = { lat: 52.50, lng: 7.49 }; // Raum Thuine/Freren – nur als Suchhilfe
-let geoCache = (() => { try { return JSON.parse(localStorage.getItem(GEOCACHE_KEY)) || {}; } catch (e) { return {}; } })();
-function saveGeoCache() { try { localStorage.setItem(GEOCACHE_KEY, JSON.stringify(geoCache)); } catch (e) { /* ignore */ } }
+let geoCache = (() => { try { return JSON.parse(LS.getItem(GEOCACHE_KEY)) || {}; } catch (e) { return {}; } })();
+function saveGeoCache() { try { LS.setItem(GEOCACHE_KEY, JSON.stringify(geoCache)); } catch (e) { /* ignore */ } }
 
 function addrForGeocode(a) {
   return (a || '').replace(/,?\s*(Tel\.?|Telefon|Mobil|Handy)\b.*$/i, '').replace(/\s+/g, ' ').trim();
@@ -3544,14 +3620,25 @@ async function findNearbyCustomers() {
   try {
     const p = await getPosition();
     const pos = { lat: p.coords.latitude, lng: p.coords.longitude, acc: Math.round(p.coords.accuracy || 0) };
+    // v42b: Sobald im Kundenfeld getippt wird, ist die Standortsuche abgebrochen und überschreibt
+    // die Vorschläge nicht mehr. Ohne Treffer gibt es nur einen kurzen Hinweis statt einer Liste.
+    const token = ++nearToken;
+    const active = () => token === nearToken;
     const todo = uncachedAddresses().length;
-    renderNearbyList(pos, todo ? `Adressen werden abgeglichen … (0/${todo})` : '');
     if (todo) {
-      await fillGeoCache(pos, (i, n) => renderNearbyList(pos, i < n ? `Adressen werden abgeglichen … (${i}/${n})` : ''));
-      renderNearbyList(pos, uncachedAddresses().length ? 'Einige Adressen konnten nicht abgeglichen werden (Internet?).' : '');
+      showToast(`Kundenadressen werden abgeglichen (${todo}) …`, 2500);
+      await fillGeoCache(pos, null);
     }
+    if (!active()) return;
+    const radius = Math.min(1500, Math.max(400, pos.acc * 2));
+    if (!nearbyCustomers(pos.lat, pos.lng, radius).length) {
+      showToast(`Kein Kunde mit Adresse in der Nähe (±${pos.acc} m) – bitte Namen eintippen.`, 3500);
+      return;
+    }
+    if (custMode !== 'search') setCustMode('search');
+    renderNearbyList(pos, uncachedAddresses().length ? 'Einige Adressen konnten nicht abgeglichen werden (Internet?).' : '');
     clearTimeout(nearHideTimer);
-    nearHideTimer = setTimeout(() => { if (document.activeElement !== $('f-customer')) hideSuggest(); }, 20000);
+    nearHideTimer = setTimeout(() => { if (active() && document.activeElement !== $('f-customer')) hideSuggest(); }, 20000);
   } catch (err) {
     const code = err && err.code;
     if (code === 1) showToast('Standort nicht erlaubt. iPhone: Einstellungen → Datenschutz → Ortungsdienste → Safari-Websites → „Beim Verwenden“.', 7000);
@@ -3562,6 +3649,7 @@ async function findNearbyCustomers() {
   }
 }
 let nearHideTimer = null;
+let nearToken = 0; // v42b: laufende Standortsuche (wird durch Tippen ungültig)
 document.addEventListener('click', (ev) => {
   if (ev.target.closest && ev.target.closest('#nearCustBtn')) { ev.preventDefault(); findNearbyCustomers(); return; }
   const box = $('customerSuggest');
@@ -3632,7 +3720,7 @@ function renderSiteRow() {
   const row = $('siteRow');
   if (!row) return;
   const name = $('f-customer').value.trim();
-  if (!name) { row.style.display = 'none'; row.innerHTML = ''; return; }
+  if (!name || custMode !== 'done') { row.style.display = 'none'; row.innerHTML = ''; hideSiteForm(); return; }
   const key = custKey(name);
   const c = state.customers[key];
   const sites = activeSites(c);
@@ -3791,6 +3879,7 @@ function askPasswords(title, fields, okLabel) {
 // Öffnet dabei ein eigenes Fenster; der vorherige Dialog wird danach wiederhergestellt.
 async function requireAdmin() {
   if (isAdmin()) return true;
+  const wasOpen = $('editModalBackdrop').classList.contains('show'); // v42e: auch ohne offenes Fenster nutzbar
   const modal = $('editModal');
   const prevHtml = modal.innerHTML;
   const prevNodes = [...modal.childNodes];
@@ -3799,7 +3888,7 @@ async function requireAdmin() {
   modal.innerHTML = '';
   prevNodes.forEach(n => modal.appendChild(n));
   if (!modal.childNodes.length) modal.innerHTML = prevHtml;
-  $('editModalBackdrop').classList.add('show');
+  $('editModalBackdrop').classList.toggle('show', wasOpen);
   return ok;
 }
 
@@ -3820,6 +3909,7 @@ async function adminLogin() {
 }
 
 async function adminSetPassword() {
+  if (IS_TEST) { showToast('In der Testversion nicht möglich.'); return; }
   if (!cloud.user) { showToast('Bitte zuerst anmelden.'); return; }
   await loadAdminCfg();
   if (adminCfg === 'denied') { showToast('Firestore-Regel für „appconfig“ fehlt – siehe Hinweis.', 5000); return; }
@@ -3999,28 +4089,29 @@ function collectDraft() {
     date: $('f-date').value, dateTouched,
     customer: $('f-customer').value, address: $('f-customer-address').value,
     addrForKey: typeof addrForKey !== 'undefined' ? addrForKey : null,
-    site: selectedSite, desc: $('f-desc').value, freetext: $('f-freetext').value,
+    site: selectedSite, desc: $('f-desc').value,
+    custMode, cf: custFormOpen() ? readCustForm() : null,
     timeMode, start: getTP($('f-start-label')), end: getTP($('f-end-label')), startPinned, endPinned,
     duration: $('f-duration').value, breakMinutes, breakCustom: $('f-break-custom').value,
     aufmass, aufmassNr: aufmass === 'ja' ? getAufmassNr('f') : ''
   };
 }
 function draftHasContent(d) {
-  return !!(d && ((d.customer || '').trim() || (d.desc || '').trim() || (d.address || '').trim() || (d.freetext || '').trim() || d.aufmass === 'ja' || (d.duration || '').trim()));
+  return !!(d && ((d.customer || '').trim() || (d.desc || '').trim() || (d.address || '').trim() || !!d.cf || d.aufmass === 'ja' || (d.duration || '').trim()));
 }
 function saveDraftNow() {
   if (draftRestoring) return;
   clearTimeout(draftTimer);
   try {
     const d = collectDraft();
-    if (draftHasContent(d)) localStorage.setItem(DRAFT_KEY, JSON.stringify(d));
-    else localStorage.removeItem(DRAFT_KEY);
+    if (draftHasContent(d)) LS.setItem(DRAFT_KEY, JSON.stringify(d));
+    else LS.removeItem(DRAFT_KEY);
   } catch (e) { /* ignore */ }
 }
 function scheduleDraftSave() { clearTimeout(draftTimer); draftTimer = setTimeout(saveDraftNow, 250); }
 function clearDraft() {
   clearTimeout(draftTimer);
-  try { localStorage.removeItem(DRAFT_KEY); } catch (e) { /* ignore */ }
+  try { LS.removeItem(DRAFT_KEY); } catch (e) { /* ignore */ }
   const b = $('draftBanner'); if (b) b.style.display = 'none';
 }
 
@@ -4028,15 +4119,17 @@ function restoreDraft(d) {
   draftRestoring = true;
   try {
     if (d.date) { $('f-date').value = d.date; dateTouched = !!d.dateTouched || d.date !== todayISO(); }
-    $('f-freetext').value = d.freetext || '';
     $('f-customer').value = d.customer || '';
-    if ((d.customer || '').trim()) { onCustomerInput(); hideSuggest(); }
     $('f-customer-address').value = d.address || '';
-    if (typeof addrForKey !== 'undefined') addrForKey = d.addrForKey || (d.customer ? custKey(d.customer) : null);
-    try { updateAddressLabel(); } catch (e) { /* ignore */ }
+    addrForKey = d.addrForKey || (d.customer ? custKey(d.customer) : null);
     if (d.site && d.site.key === custKey(d.customer || '')) selectedSite = d.site;
+    const known = (d.customer || '').trim() ? state.customers[custKey(d.customer)] : null;
+    if (d.cf && ['new', 'edit', 'addr'].includes(d.custMode)) { fillCustForm(d.cf.person, d.cf.adr); setCustMode(d.custMode); }
+    else if (d.custMode === 'done' || (known && d.custMode !== 'search')) { if (known && !$('f-customer-address').value) $('f-customer-address').value = known.address || ''; setCustMode('done'); }
+    else setCustMode('search');
     renderSiteRow();
     $('f-desc').value = d.desc || '';
+    updateDescState();
     // Zeit
     timeMode = d.timeMode === 'duration' ? 'duration' : 'range';
     document.querySelectorAll('#timeModeSeg button').forEach(b => b.classList.toggle('active', b.dataset.mode === timeMode));
@@ -4061,7 +4154,7 @@ function restoreDraft(d) {
 }
 
 function initDraft() {
-  const card = $('saveEntryBtn') && $('saveEntryBtn').closest('.card');
+  const card = $('entryForm'); // v42: alle drei Kacheln
   if (card) {
     ['input', 'change'].forEach(ev => card.addEventListener(ev, scheduleDraftSave, true));
     card.addEventListener('click', () => setTimeout(scheduleDraftSave, 50), true);
@@ -4071,7 +4164,7 @@ function initDraft() {
   window.addEventListener('pagehide', saveDraftNow);
 
   let d = null;
-  try { d = JSON.parse(localStorage.getItem(DRAFT_KEY)); } catch (e) { d = null; }
+  try { d = JSON.parse(LS.getItem(DRAFT_KEY)); } catch (e) { d = null; }
   if (!d || !draftHasContent(d) || Date.now() - (d.ts || 0) > 3 * 864e5) { clearDraft(); return; }
   restoreDraft(d);
   const b = $('draftBanner');
