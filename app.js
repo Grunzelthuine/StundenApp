@@ -820,12 +820,40 @@ async function saveEntry() {
 
   saveState();
   renderEntries();
-  showToast('Eintrag gespeichert.');
-
+  // v43: kurze Bestätigung mit Haken, danach geht es im Kundenfeld weiter
+  const info = `${entry.customer} · ${formatHoursDE(minutesToHoursDecimal(computeNetMinutes(entry)))} Std`;
+  try { document.activeElement && document.activeElement.blur(); } catch (e) { /* egal */ }
   resetEntryFormFields();
-  // v42d: für den nächsten Eintrag direkt ins Kundenfeld (Kachel 1 oben unter der Kopfzeile)
-  try { $('f-customer').focus({ preventScroll: true }); } catch (e) { $('f-customer').focus(); }
-  $('tileCust').scrollIntoView({ behavior: 'smooth', block: 'start' });
+  showSavedConfirm(info, () => {
+    try { $('f-customer').focus({ preventScroll: true }); } catch (e) { $('f-customer').focus(); }
+    $('tileCust').scrollIntoView({ behavior: 'smooth', block: 'start' });
+  });
+}
+
+// v43: Einblendung „Erfolgreich gespeichert“ (ca. 1,3 s, Antippen schließt sofort)
+function showSavedConfirm(info, then) {
+  let ov = $('savedOverlay');
+  if (!ov) {
+    ov = document.createElement('div');
+    ov.id = 'savedOverlay';
+    ov.className = 'saved-overlay';
+    ov.innerHTML = `<div class="saved-card"><div class="saved-check"><svg viewBox="0 0 52 52" aria-hidden="true"><circle cx="26" cy="26" r="24"/><path d="M15 27 l7 7 l15 -16"/></svg></div>
+      <div class="saved-title">Erfolgreich gespeichert</div><div class="saved-info"></div></div>`;
+    document.body.appendChild(ov);
+  }
+  ov.querySelector('.saved-info').textContent = info || '';
+  clearTimeout(showSavedConfirm.t);
+  let done = false;
+  const close = () => {
+    if (done) return; done = true;
+    clearTimeout(showSavedConfirm.t);
+    ov.classList.remove('show');
+    ov.onclick = null;
+    if (then) then();
+  };
+  ov.classList.remove('show'); void ov.offsetWidth; ov.classList.add('show');
+  ov.onclick = close;
+  showSavedConfirm.t = setTimeout(close, 1300);
 }
 
 function resetEntryFormFields() {

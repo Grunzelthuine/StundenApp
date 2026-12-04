@@ -355,6 +355,20 @@
   .save-check:empty{display:none;}
   .save-check .miss{color:var(--red);}
   .btn-save{margin-top:10px; margin-bottom:22px;}
+  /* v43: Bestätigung nach dem Speichern */
+  .saved-overlay{position:fixed; inset:0; z-index:60; display:flex; align-items:center; justify-content:center; background:rgba(20,22,28,.28); opacity:0; pointer-events:none; transition:opacity .18s;}
+  .saved-overlay.show{opacity:1; pointer-events:auto;}
+  .saved-card{background:#fff; border-radius:22px; padding:26px 30px 22px; min-width:230px; max-width:82%; text-align:center; box-shadow:0 16px 40px rgba(0,0,0,.22); transform:scale(.9); transition:transform .22s cubic-bezier(.2,1.4,.4,1);}
+  .saved-overlay.show .saved-card{transform:scale(1);}
+  .saved-check{width:68px; height:68px; margin:0 auto 12px;}
+  .saved-check svg{width:100%; height:100%;}
+  .saved-check circle{fill:var(--green); stroke:none;}
+  .saved-check path{fill:none; stroke:#fff; stroke-width:4.5; stroke-linecap:round; stroke-linejoin:round; stroke-dasharray:40; stroke-dashoffset:40;}
+  .saved-overlay.show .saved-check path{animation:savedTick .4s .12s ease-out forwards;}
+  @keyframes savedTick{to{stroke-dashoffset:0;}}
+  .saved-title{font-size:18px; font-weight:800; color:var(--text);}
+  .saved-info{font-size:14px; color:var(--muted); margin-top:4px;}
+  .saved-info:empty{display:none;}
 </style>
 </head>
 <body>
@@ -607,7 +621,7 @@
   </div>
 
   <button type="button" class="btn btn-secondary settings-open" id="openSettingsBtn"><span class="ht ht-gray"><svg class="ic" aria-hidden="true"><use href="#i-settings"/></svg></span>Einstellungen &amp; Sicherung</button>
-  <div class="footer-note">Version 42</div>
+  <div class="footer-note">Version 43</div>
 </main>
 
 <main id="settingsView" style="display:none;">
@@ -667,7 +681,7 @@
     </details>
   </div>
 
-  <div class="footer-note">Einträge bleiben auf diesem Gerät gespeichert und werden nach der Anmeldung automatisch in der Cloud gesichert. Kundenstamm und Aufmaßnummern werden abgeglichen; Einträge mit Aufmaßnummer werden für die Aufmaßsoftware bereitgestellt.<br>Version 42</div>
+  <div class="footer-note">Einträge bleiben auf diesem Gerät gespeichert und werden nach der Anmeldung automatisch in der Cloud gesichert. Kundenstamm und Aufmaßnummern werden abgeglichen; Einträge mit Aufmaßnummer werden für die Aufmaßsoftware bereitgestellt.<br>Version 43</div>
 </main>
 
 <div class="toast" id="toast"></div>

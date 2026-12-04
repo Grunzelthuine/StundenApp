@@ -1,6 +1,6 @@
 // v42: Test- und echte App liegen auf derselben Domain → nur eigene Caches anfassen
 const CACHE_PREFIX = 'stundenzettel-v';
-const CACHE_NAME = CACHE_PREFIX + '42'; // = stundenzettel-v42
+const CACHE_NAME = CACHE_PREFIX + '43'; // = stundenzettel-v43
 const ASSETS = [
   './',
   './index.html',
